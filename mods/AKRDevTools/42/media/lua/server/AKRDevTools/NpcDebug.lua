@@ -36,7 +36,7 @@ K.Dispatch.on(
         if
             type(selected) ~= "number"
             or selected ~= math.floor(selected)
-            or selected < 4096
+            or (selected ~= -2 and selected < 4096)
             or selected > 4099
         then
             selected = 4096

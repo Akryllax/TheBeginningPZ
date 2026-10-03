@@ -6,6 +6,30 @@ updated: 2026-10-03
 
 # Current state
 
+## Watched navigation and overlay feedback (2026-10-03)
+
+World `AKR_DayOne_Test_20261003_183730_98f32c`, epoch
+`d6c5544a-c6e6-4a00-9736-07ec65442bde`, one protected/automatically placed spectator.
+WALK/RUN batch `20261003-183950-1dcfdf79` and house batch
+`20261003-184059-09481e3c` completed all four cases with VERIFIED cleanup, empty resources
+and zero new client error lines. Machine reports and case traces are archived under that
+world's `encounter-batches/`. The user confirmed “Lines, paths looked good.” They requested
+short names without the epoch GUID, visible toggle state, a dropdown plus last-used-wins
+All NPCs selection, clearer plans, labelled legs and rejected paths enabled by default.
+Verbatim feedback is retained separately; broader movement and two-client acceptance
+are not inferred from this presentation feedback.
+
+Follow-up source changes implement those controls and a bounded all-Actor detail view.
+The panel uses DONE/NOW/NEXT action cards, current decision/reason and preparation status;
+it does not invent an unreported decision tree. Map labels share WALK leg numbers with
+cards. All mode divides the existing 512-line/frame limit across the selected Actors.
+NPC names strip the GUID only for display; full identities still validate snapshots.
+Stale responses from the previous selection cannot replace the new selection's details.
+Rejected paths default ON in a fresh client session. This revision passed 328 Python/Lua tests, Java unit/component checks and lint
+(`artifacts/runtime-tests/20261003-185327-3e958854/`). It has not been loaded
+into the currently running client/server or visually accepted yet.
+
+
 ## Configurable route preparation and diagnostics (2026-10-03)
 
 42.21 isolated worktree implements full checked-route tail refills, bounded ordered future

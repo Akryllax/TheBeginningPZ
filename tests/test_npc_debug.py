@@ -50,7 +50,18 @@ def vm():
         function UI:backMost()end
         function UI:drawLine(tex,x,y,x2,y2,width,a,r,g,b)draws[#draws+1]={x=x,y=y,a=a,r=r,g=g,b=b}end
         function UI:drawText(t,x,y,r,g,b,a,font)texts[#texts+1]=t end
-        for _,name in ipairs({'ISPanel','ISCollapsableWindow','ISButton'})do
+        function UI:drawRect(...)end
+        function UI:clear()self.options={} end
+        function UI:addOptionWithData(text,data)self.options=self.options or {};self.options[#self.options+1]={text=text,data=data} end
+        function UI:getOptionData(index)return self.options[index] and self.options[index].data end
+        function UI:setSelected(i)self.selected=i end
+        function UI:setSelectedData(data)for i,o in ipairs(self.options)do if o.data==data then self.selected=i end end end
+        function UI:new(x,y,w,h,titleOrTarget,targetOrCallback,callback)
+          local o={width=w,height=h,options={},title=titleOrTarget,
+            target=callback and targetOrCallback or titleOrTarget,
+            callback=callback or targetOrCallback};setmetatable(o,{__index=self});return o
+        end
+        for _,name in ipairs({'ISPanel','ISCollapsableWindow','ISButton','ISComboBox'})do
           _G[name]=UI:derive();package.preload['ISUI/'..name]=function()return _G[name]end
         end
         function snapshot(sequence,action,detail)
@@ -143,4 +154,67 @@ def test_revision_invalidation_and_nonfinite_sequence(vm):
       accept('AKRDevTools','npcDebugSnapshot',bad);assert(AKRNpcDebug.sequence==2)
       bad.sequence=3;bad.rows[1].generation=1.5
       accept('AKRDevTools','npcDebugSnapshot',bad);assert(AKRNpcDebug.sequence==2)
+    """)
+
+
+def test_short_names_toggles_and_last_selection_wins(vm):
+    client(vm)
+    vm.execute("""
+      local d=AKRNpcDebug
+      assert(d.shortName('d6c5544a-c6e6-4a00-9736-07ec65442bde.4-resident-0')=='4-resident-0')
+      assert(d.shortName('Mara')=='Mara' and d.rejected==true)
+      local s=snapshot(1);s.rows[2]=snapshot(1).rows[1];s.rows[2].id='Jon';s.rows[2].actor=4097
+      accept('AKRDevTools','npcDebugSnapshot',s)
+      d.panel:prerender();local toggle=d.panel.toggles[1]
+      assert(toggle.button.title=='Paths [ON]')
+      toggle.button.callback();d.panel:prerender()
+      assert(d.paths==false and toggle.button.title=='Paths [OFF]' and toggle.button.backgroundColor.g==.16)
+      toggle.button.callback();d.panel:prerender();assert(toggle.button.backgroundColor.g==.38)
+      local combo=d.panel.actorSelect
+      combo.selected=3;combo.callback(d.panel,combo);assert(d.selected==4097)
+      d.panel.allButton.callback();assert(d.selected==-2 and next(d.detailRows)==nil)
+      d.panel:prerender();assert(combo.selected==1)
+      local old=snapshot(2);old.selected=4097
+      accept('AKRDevTools','npcDebugSnapshot',old);assert(next(d.detailRows)==nil)
+      combo.selected=2;combo.callback(d.panel,combo);assert(d.selected==4096)
+      d.panel.allButton.callback();assert(d.selected==-2)
+      assert(sent[#sent].args.selected==-2)
+    """)
+
+
+def test_all_npcs_draw_leg_labels_and_plan_cards(vm):
+    client(vm)
+    vm.execute("""
+      local d=AKRNpcDebug;d.select(-2)
+      local s=snapshot(1);s.selected=-2
+      for i=2,4 do local r=snapshot(1).rows[1];r.id='npc'..i;r.actor=4095+i;s.rows[i]=r end
+      accept('AKRDevTools','npcDebugSnapshot',s)
+      local n=0;for _ in pairs(d.detailRows)do n=n+1 end;assert(n==4)
+      d.overlay:render();assert(d.drawn<=512 and #draws>0)
+      local residents={}
+      for _,text in ipairs(texts)do
+        if text:find('Leg 1 - current',1,true)then residents[text:match('^(.-) |')]=true end
+      end
+      assert(residents.Mara and residents.npc2 and residents.npc3 and residents.npc4)
+      d.select(4096);local one=snapshot(2);accept('AKRDevTools','npcDebugSnapshot',one)
+      texts={};d.panel:prerender()
+      local now=false;for _,text in ipairs(texts)do now=now or text:find('NOW  Leg 1: WALK',1,true)~=nil end
+      assert(now)
+      local update=snapshot(3,nil,false);update.rows[1].geometry=2
+      accept('AKRDevTools','npcDebugSnapshot',update);assert(d.detailRows[4096]==nil)
+    """)
+
+
+def test_server_accepts_all_selection_with_same_rate_limit(vm):
+    vm.execute(
+        "captures={};AKRRuntime={epoch='e',npcDebug=function(selected)table.insert(captures,selected);return {} end}"
+    )
+    vm.execute((BASE / "server/AKRDevTools/NpcDebug.lua").read_text())
+    vm.execute("""
+      local tick=handlers['OnTick:AKRDevTools.npcDebugSnapshot']
+      local sub=handlers['OnClientCommand:AKRDevTools.npcDebugSubscribe']
+      sub('AKRDevTools','npcDebugSubscribe',p,{enabled=true,selected=-2});tick()
+      assert(captures[1]==-2 and sent[1].args.selected==-2)
+      now=1250;tick();assert(captures[2]==-1)
+      now=1500;tick();assert(captures[3]==-2)
     """)

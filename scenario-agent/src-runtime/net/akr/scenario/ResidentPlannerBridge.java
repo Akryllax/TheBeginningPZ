@@ -22,7 +22,8 @@ final class ResidentPlannerBridge {
     int i = 0;
     for (var c : controllers) {
       var summary = c.debugSnapshot(false);
-      boolean detailed = ((Number) summary.rawget("actor")).intValue() == selected;
+      boolean detailed =
+          selected == -2 || ((Number) summary.rawget("actor")).intValue() == selected;
       rows.rawset((double) ++i, detailed ? c.debugSnapshot(true) : summary);
     }
     return rows;

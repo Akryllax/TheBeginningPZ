@@ -3,6 +3,7 @@ local K = require("AKRCore/Core")
 require("ISUI/ISPanel")
 require("ISUI/ISCollapsableWindow")
 require("ISUI/ISButton")
+require("ISUI/ISComboBox")
 local D = AKRNpcDebug
     or {
         enabled = false,
@@ -16,6 +17,22 @@ local D = AKRNpcDebug
         rejected = true,
     }
 AKRNpcDebug = D
+D.detailRows = D.detailRows or {}
+local ALL = -2
+local function shortName(id)
+    return tostring(id or ""):gsub(
+        "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x%.",
+        ""
+    )
+end
+D.shortName = shortName
+local function shown(actor)
+    return D.selected == ALL or D.selected == actor
+end
+local function trim(value, maximum)
+    local text = shortName(value)
+    return #text > maximum and text:sub(1, maximum - 3) .. "..." or text
+end
 local palette = { { 0.15, 0.9, 1 }, { 1, 0.82, 0.2 }, { 0.78, 0.55, 1 }, { 0.35, 1, 0.45 } }
 local Overlay = ISPanel:derive("AKRNpcDebugOverlay")
 local Panel = ISCollapsableWindow:derive("AKRNpcDebugPanel")
@@ -37,6 +54,12 @@ local function subscribe()
         )
     end
 end
+function D.select(actor)
+    D.selected = actor
+    D.details = nil
+    D.detailRows = {}
+    subscribe()
+end
 local function finite(n)
     return type(n) == "number" and n == n and math.abs(n) < 100000
 end
@@ -52,7 +75,7 @@ local function routeOK(route, maximum)
     return true
 end
 local function line(ui, x1, y1, x2, y2, c, alpha)
-    if D.drawn >= 512 then
+    if D.drawn >= math.min(512, D.actorLimit or 512) then
         return
     end
     D.drawn = D.drawn + 1
@@ -113,6 +136,34 @@ local function path(ui, route, first, color, alpha, dashed)
         end
     end
 end
+local function legNumber(detail, action, fallback)
+    local n = 0
+    for _, a in ipairs(detail.actions or {}) do
+        if a.kind == "WALK" then
+            n = n + 1
+        end
+        if a.id == action then
+            return math.max(1, n)
+        end
+    end
+    return fallback
+end
+local function legLabel(ui, route, label, color, offset)
+    if not route or #route == 0 then
+        return
+    end
+    local point = route[#route]
+    if math.floor(point.z) ~= math.floor(player():getZ()) then
+        return
+    end
+    local x, y = project(point)
+    y = y - 18 - (offset or 0)
+    if x < 0 or x > ui.width or y < 0 or y > ui.height then
+        return
+    end
+    ui:drawText(label, x + 5, y + 1, 0, 0, 0, 1, UIFont.Small)
+    ui:drawText(label, x + 4, y, color[1], color[2], color[3], 1, UIFont.Small)
+end
 function Overlay:prerender() end -- No fullscreen panel background.
 function Overlay:render()
     if not D.enabled or not player() or getTimestampMs() - D.received > 2500 then
@@ -121,12 +172,19 @@ function Overlay:render()
     D.drawn = 0
     self:setWidth(getCore():getScreenWidth())
     self:setHeight(getCore():getScreenHeight())
+    local visibleCount = 0
     for _, r in ipairs(D.rows) do
+        if shown(r.actor) then
+            visibleCount = visibleCount + 1
+        end
+    end
+    for _, r in ipairs(D.rows) do
+        D.actorLimit = D.drawn + math.floor(512 / math.max(1, visibleCount))
         local actor = getPlayerByOnlineID(r.actor)
         local c = palette[D.colors[r.id] or 1]
         if actor and math.floor(actor:getZ()) == math.floor(player():getZ()) then
-            if D.paths and r.actor == D.selected then
-                local detail = D.details
+            if D.paths and shown(r.actor) then
+                local detail = D.detailRows[r.actor]
                 if
                     detail
                     and detail.id == r.id
@@ -139,6 +197,9 @@ function Overlay:render()
                         active[#active + 1] = detail.route[i]
                     end
                     path(self, active, 2, c, 1, false)
+                    local currentLeg = legNumber(detail, detail.action, 1)
+                    local prefix = D.selected == ALL and (shortName(r.id) .. " | ") or ""
+                    legLabel(self, detail.route, prefix .. "Leg " .. currentLeg .. " - current", c)
                     for _, f in ipairs(detail.future or {}) do
                         path(
                             self,
@@ -147,6 +208,17 @@ function Overlay:render()
                             f.status == "rejected" and { 1, 0.2, 0.2 } or c,
                             0.65 / (1 + 0.2 * f.index),
                             true
+                        )
+                        legLabel(
+                            self,
+                            f.route,
+                            prefix
+                                .. "Leg "
+                                .. legNumber(detail, f.action, currentLeg + f.index)
+                                .. " - "
+                                .. f.status,
+                            c,
+                            f.index * 14
                         )
                     end
                     if D.rejected then
@@ -161,7 +233,7 @@ function Overlay:render()
                 if x >= 0 and x <= self.width and y >= 0 and y <= self.height then
                     local label = string.format(
                         "%s | %s | next %s",
-                        r.id,
+                        shortName(r.id),
                         r.state,
                         (r.future[1] and r.future[1].status) or "none"
                     )
@@ -171,90 +243,165 @@ function Overlay:render()
         end
     end
 end
+local function buttonState(button, title, enabled)
+    button:setTitle(title .. (enabled and " [ON]" or " [OFF]"))
+    button.backgroundColor = enabled and { r = 0.12, g = 0.38, b = 0.32, a = 1 }
+        or { r = 0.16, g = 0.16, b = 0.16, a = 1 }
+    button.borderColor = enabled and { r = 0.25, g = 0.85, b = 0.65, a = 1 }
+        or { r = 0.4, g = 0.4, b = 0.4, a = 1 }
+end
 function Panel:createChildren()
     ISCollapsableWindow.createChildren(self)
+    self.toggles = {}
     local labels = { { "Paths", "paths" }, { "Labels", "labels" }, { "Rejected", "rejected" } }
     for i, item in ipairs(labels) do
-        local key = item[2]
-        local button = ISButton:new(8 + (i - 1) * 100, 28, 96, 22, item[1], self, function()
+        local key, title = item[2], item[1]
+        local button = ISButton:new(8 + (i - 1) * 130, 28, 126, 22, title, self, function()
             D[key] = not D[key]
         end)
         button:initialise()
         self:addChild(button)
+        self.toggles[#self.toggles + 1] = { button = button, key = key, title = title }
     end
-    self.actorButtons = {}
-    for i = 1, 4 do
-        local index = i
-        local button = ISButton:new(8, 55 + (i - 1) * 24, 320, 22, "—", self, function()
-            if D.rows[index] then
-                D.selected = D.rows[index].actor
-                D.details = nil
-                subscribe()
-            end
-        end)
-        button:initialise()
-        self:addChild(button)
-        self.actorButtons[i] = button
-    end
+    self.actorSelect = ISComboBox:new(8, 57, 270, 24, self, function(panel, combo)
+        local actor = combo:getOptionData(combo.selected)
+        if actor then
+            D.select(actor)
+        end
+    end)
+    self.actorSelect:initialise()
+    self:addChild(self.actorSelect)
+    self.allButton = ISButton:new(284, 57, 110, 24, "All NPCs", self, function()
+        D.select(ALL)
+    end)
+    self.allButton:initialise()
+    self:addChild(self.allButton)
 end
 function Panel:prerender()
     ISCollapsableWindow.prerender(self)
-    for i, b in ipairs(self.actorButtons) do
-        local r = D.rows[i]
-        b:setTitle(
-            r and (r.id .. " | " .. r.state .. (r.actor == D.selected and " *" or "")) or "—"
-        )
-        b:setEnable(r ~= nil)
+    for _, toggle in ipairs(self.toggles) do
+        buttonState(toggle.button, toggle.title, D[toggle.key])
     end
-    local y = 155
-    local function text(s)
-        self:drawText(tostring(s), 10, y, 0.9, 0.9, 0.9, 1, UIFont.Small)
-        y = y + 17
+    local signature = ""
+    for _, r in ipairs(D.rows) do
+        signature = signature .. r.actor .. ":" .. r.id .. ";"
     end
-    text("Bright=current; dim=tail; dashed=prepared; red=rejected")
+    if signature ~= self.actorSignature then
+        self.actorSignature = signature
+        self.actorSelect:clear()
+        -- In All mode the placeholder makes choosing the previously selected NPC a real change.
+        self.actorSelect:addOptionWithData("Select one NPC...", nil)
+        for _, r in ipairs(D.rows) do
+            self.actorSelect:addOptionWithData(shortName(r.id), r.actor)
+        end
+    end
+    self.actorSelect:setSelected(1)
+    if D.selected ~= ALL then
+        self.actorSelect:setSelectedData(D.selected)
+    end
+    self.allButton:setTitle(D.selected == ALL and "All NPCs [ON]" or "All NPCs")
+    self.allButton.backgroundColor = D.selected == ALL and { r = 0.12, g = 0.38, b = 0.32, a = 1 }
+        or { r = 0.16, g = 0.16, b = 0.16, a = 1 }
+    local y = 90
+    local function text(value, color)
+        color = color or { 0.9, 0.9, 0.9 }
+        self:drawText(trim(value, 62), 12, y, color[1], color[2], color[3], 1, UIFont.Small)
+        y = y + 18
+    end
+    local function card(title, detail, color)
+        self:drawRect(8, y, 386, 36, 0.8, 0.09, 0.12, 0.15)
+        self:drawRect(8, y, 3, 36, 1, color[1], color[2], color[3])
+        text(title, color)
+        text(detail)
+        y = y + 5
+    end
+    text("Bright: current | Dim: tail | Dashed: prepared")
+    text("Red: rejected | Leg numbers follow WALK actions")
     if getTimestampMs() - D.received > 2500 then
-        text("STALE: waiting for server diagnostics")
+        text("STALE: waiting for server diagnostics", { 1, 0.6, 0.3 })
         return
     end
-    local r = D.details
-    if not r then
-        text("Select an NPC for details")
-        return
+    local found = false
+    for _, summary in ipairs(D.rows) do
+        if shown(summary.actor) then
+            found = true
+            local r = D.detailRows[summary.actor]
+            local color = palette[D.colors[summary.id] or 1]
+            if not r then
+                card(
+                    shortName(summary.id) .. " | " .. summary.state,
+                    "Waiting for current plan...",
+                    color
+                )
+            elseif D.selected == ALL then
+                local current = (r.actions or {})[r.cursor or 0]
+                card(
+                    shortName(r.id) .. " | " .. r.state,
+                    "NOW: "
+                        .. (current and current.kind or "idle")
+                        .. " | NEXT: "
+                        .. ((r.future[1] and r.future[1].status) or "none"),
+                    color
+                )
+                text(
+                    r.reason ~= "" and ("  Reason: " .. r.reason)
+                        or ("  Goal: " .. tostring(r.goal))
+                )
+                y = y + 5
+            else
+                card(
+                    shortName(r.id) .. " | Goal: " .. tostring(r.goal),
+                    "Decision now: " .. r.state .. " | Planner: " .. tostring(r.source),
+                    color
+                )
+                if r.reason ~= "" then
+                    text("Reason: " .. r.reason, { 1, 0.7, 0.3 })
+                end
+                text("PLAN  (top to bottom)")
+                for i, action in ipairs(r.actions or {}) do
+                    local cursor = r.cursor or 0
+                    local status = i < cursor and "DONE" or i == cursor and "NOW" or "NEXT"
+                    local stateColor = i == cursor and color
+                        or i < cursor and { 0.45, 0.5, 0.5 }
+                        or { 0.7, 0.75, 0.8 }
+                    local preparation = ""
+                    for _, f in ipairs(r.future or {}) do
+                        if f.action == action.id then
+                            preparation = " | " .. f.status
+                        end
+                    end
+                    local title = action.kind == "WALK"
+                            and ("Leg " .. legNumber(r, action.id, i) .. ": WALK")
+                        or action.kind
+                    card(
+                        status .. "  " .. title .. preparation,
+                        i == cursor
+                                and ("Executing | edge " .. tostring(r.edge or 0) .. " | buffered " .. tostring(
+                                    r.buffered or 0
+                                ))
+                            or i < cursor and "Completed"
+                            or "After preceding action succeeds",
+                        stateColor
+                    )
+                end
+                text(
+                    "Prefetch: "
+                        .. tostring(r.depth)
+                        .. " | hits "
+                        .. tostring(r.hits)
+                        .. " | discarded "
+                        .. tostring(r.discards)
+                )
+                if D.rejected then
+                    for _, rejection in ipairs(r.rejections or {}) do
+                        text("REJECTED: " .. rejection.reason, { 1, 0.3, 0.3 })
+                    end
+                end
+            end
+        end
     end
-    text("Goal: " .. tostring(r.goal) .. " | source: " .. tostring(r.source))
-    text(
-        "Action: "
-            .. tostring(r.action)
-            .. " | edge "
-            .. tostring(r.edge)
-            .. " | buffered "
-            .. tostring(r.buffered)
-    )
-    text(
-        "Prefetch depth "
-            .. tostring(r.depth)
-            .. " | hits "
-            .. tostring(r.hits)
-            .. " | discarded "
-            .. tostring(r.discards)
-    )
-    text("Reason: " .. tostring(r.reason))
-    for i, a in ipairs(r.actions or {}) do
-        text((i == (r.cursor or 0) and "> " or "  ") .. i .. ". " .. a.kind .. " " .. a.id)
-    end
-    for _, f in ipairs(r.future or {}) do
-        text(
-            "n+"
-                .. f.index
-                .. ": "
-                .. f.status
-                .. " "
-                .. f.action
-                .. (f.truncated and " [geometry omitted]" or "")
-        )
-    end
-    for _, rejection in ipairs(r.rejections or {}) do
-        text("REJECTED: " .. rejection.reason)
+    if not found then
+        text("Waiting for NPCs in this case...")
     end
 end
 function Panel:close()
@@ -274,7 +421,7 @@ function D.setEnabled(enabled)
         D.overlay:setWantKeyEvents(false)
         D.overlay:addToUIManager()
         D.overlay:backMost()
-        D.panel = Panel:new(math.max(10, getCore():getScreenWidth() - 365), 60, 350, 480)
+        D.panel = Panel:new(math.max(10, getCore():getScreenWidth() - 415), 60, 405, 590)
         D.panel.title = "NPC navigation debug"
         D.panel:initialise()
         D.panel:addToUIManager()
@@ -287,6 +434,7 @@ function D.setEnabled(enabled)
     if not enabled then
         D.rows = {}
         D.details = nil
+        D.detailRows = {}
     end
     subscribe()
 end
@@ -397,20 +545,17 @@ K.Dispatch.on(
         end
         if D.epoch ~= args.epoch then
             D.details = nil
+            D.detailRows = {}
             D.colors = {}
         end
         D.epoch = args.epoch
         D.sequence = args.sequence
         D.received = getTimestampMs()
         D.rows = args.rows
-        local selectedPresent = false
         local activeIds = {}
         local used = {}
         for _, r in ipairs(D.rows) do
             activeIds[r.id] = true
-            if r.actor == D.selected then
-                selectedPresent = true
-            end
             local color = D.colors[r.id]
             if not color or used[color] then
                 for i = 1, 4 do
@@ -422,27 +567,30 @@ K.Dispatch.on(
             end
             D.colors[r.id] = color
             used[color] = true
-            if args.detail and r.actor == D.selected then
-                D.details = r
+            if args.detail and args.selected == D.selected and shown(r.actor) then
+                D.detailRows[r.actor] = r
             end
+            local detail = D.detailRows[r.actor]
             if
-                D.details
-                and r.actor == D.selected
+                detail
                 and (
-                    D.details.id ~= r.id
-                    or D.details.generation ~= r.generation
-                    or D.details.action ~= r.action
-                    or D.details.revision ~= r.revision
-                    or D.details.geometry ~= r.geometry
-                    or D.details.planRevision ~= r.planRevision
+                    detail.id ~= r.id
+                    or detail.generation ~= r.generation
+                    or detail.action ~= r.action
+                    or detail.revision ~= r.revision
+                    or detail.geometry ~= r.geometry
+                    or detail.planRevision ~= r.planRevision
                 )
             then
-                D.details = nil
+                D.detailRows[r.actor] = nil
             end
         end
-        if not selectedPresent then
-            D.details = nil
+        for actor, detail in pairs(D.detailRows) do
+            if not activeIds[detail.id] or not shown(actor) then
+                D.detailRows[actor] = nil
+            end
         end
+        D.details = D.detailRows[D.selected]
         local count = 0
         for _ in pairs(D.colors) do
             count = count + 1
@@ -472,6 +620,7 @@ K.Dispatch.on(K.instance().dispatch, "OnTick", "AKRDevTools.npcDebugHeartbeat", 
     if now - D.received > 2500 then
         D.rows = {}
         D.details = nil
+        D.detailRows = {}
     end
 end)
 K.Dispatch.on(

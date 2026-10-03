@@ -222,12 +222,12 @@ not a velocity-obstacle solver or a shared path-corridor cache.
 
 AKRDevTools provides an admin-only, disposable-world client overlay using stock ISUI
 lines and isometric projection. No raw OpenGL, Java client agent or Observer dependency.
-Right-click → NPC debug overlay; four selection buttons plus paths/labels/rejected toggles.
-All admitted Actors have brief labels and distinct logical-resident colors; only the
-selected Actor has detailed paths/actions. Current edges are bright, retained tail dim,
+Right-click → NPC debug overlay; an NPC dropdown and All NPCs button plus visibly
+colored paths/labels/rejected toggles. The last selection control used sets the view.
+All admitted Actors have brief labels and distinct logical-resident colors; selected Actors have detailed paths/actions (one dropdown selection or all admitted Actors). Current edges are bright, retained tail dim,
 prepared legs dashed/dimmer and rejected candidates red. Summary/detail updates are
 4/2 Hz, subscriptions cap at four and expire after 2.5 seconds. Drawing caps at 512
-primitives/frame; detailed geometry is bounded. Epoch, generation, action, plan and
+primitives/frame, divided fairly in All mode; detailed geometry is bounded. Epoch, generation, action, plan and
 geometry changes invalidate old details. Overlay and actual local avoidance remain
 watched gates; code-only drawing tests do not qualify appearance or multiplayer.
 
@@ -246,3 +246,11 @@ and diagonal-corner occupancy are excluded without changing the static geometry 
 the actual movement step still validates live native clearance. Preparation is suspended
 while this temporary local obstacle snapshot is active. A permanently occupied goal can
 still require waiting/backoff; no body is moved aside or made noncollidable.
+
+
+The first watched overlay's lines/paths were accepted on 2026-10-03. Follow-up UI shortens
+GUID-prefixed names for display only, labels each visible WALK leg, presents action cards
+with DONE/NOW/NEXT and preparation state, and starts rejected-path visibility enabled.
+Full identity validation is unchanged. A cached detail response for a previous selection
+is ignored; summaries do not change the chosen mode. The updated controls/cards remain
+pending a fresh-client visual check. No unreported GOAP search tree is fabricated.
