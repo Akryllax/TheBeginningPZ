@@ -121,3 +121,10 @@ def test_depth_dispatch_is_explicit_and_bounded(monkeypatch, depth):
 def test_depth_dispatch_rejects_invalid_or_nonfixture_options(args):
     with pytest.raises(RuntimeError):
         headless.dispatch(None, args)
+
+
+def test_travel_dispatch_uses_separate_native_planner_fixture(monkeypatch):
+    calls = []
+    monkeypatch.setattr(headless, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+    headless.dispatch(None, ["travel"])
+    assert calls == [((None,), {"planner": True, "travel_only": True})]

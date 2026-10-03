@@ -1,10 +1,90 @@
 ---
 type: handoff
-status: navigation-preparation-native-passed-watched-pending
+status: plan-driven-travel-native-passed-watched-pending
 updated: 2026-10-03
 ---
 
 # Current state
+
+## Plan-driven travel implemented and native-verified (2026-10-03)
+
+`STRIDE_COMPARE` now uses two real `civilian_travel` goals, worker/Lua fallback plans,
+normal NativeResidentController ticks and native whole-route planning. Its measurement
+helper owns no traversal, generated tile sequence or speed writes. Actual WALK actions
+carry WALK/RUN gait; diagnostics show the committed locomotion and execution status.
+Both Actors prepare while held and release together. Timing starts at actual movement;
+preparation time, exact 50-edge endpoint completion, receipts and pool cleanup are checked.
+
+Final focused world `20261003-201441-6a0d3b`, epoch
+`6015791e-97d5-4807-95ba-570dace6f8a8`, agent
+`30ef96dbabb2746eb205a14cd660b744d4e80b1b72f7dfff1b807580df2d15d5`, passed
+worker and explicit fallback rounds in one session: four assignments on four prewarmed
+bodies, four parked, zero occupied, completion receipts acknowledged. Worker WALK/RUN
+23.098/11.900 seconds (~1.94x); fallback 22.901/12.102 (~1.89x). Preparation ~2.30..2.50 s.
+Each round validates the actual source; fallback is committed through the ordinary Lua
+fallback API, not an IPC outage test. Both rounds are retained in the machine report.
+Total work p95/p99 2.8/6.0 ms; performance release targets remain unmet/unqualified.
+
+Earlier successful focused world `20261003-200837-6da930` also passed both rounds with
+four parked/zero occupied (worker 22.998/12.097 s, fallback 23.002/12.002 s; total p95/p99
+3.0/5.4 ms). Its legacy `worker_plans` counter excludes comparison plans; the final repeat
+corrects that reporting and explicitly records two worker plans and both timing pairs.
+
+House regression `20261003-201037-8a09b8`, epoch
+`fd2b1481-9b9a-405d-b30a-a6d03b6bdea9`, agent
+`36b51dc4c37ac733208ba7c64e303b88515f9ccbf66ae5f9a97e27a9d8842e02`, passed
+six complete routines, one blocked-exit check, four independent residents and exact scene
+cleanup: four constructed/parked bodies, zero occupied. Total p95/p99 1.8/3.8 ms, cold
+p95 170.9 ms; functional evidence only. This run recorded zero preparation hits, so it is
+not additional native preparation-promotion qualification. Prior depth evidence remains
+separate. Successful servers/workers are stopped; archived failures below stay quarantined.
+
+Arrival confirmation was finally scoped to `planEnabled` residents; both native travel
+and house cases already use that mode. The narrowed guard and final Lua/UI source
+passed the subsequent complete 336-test Python/Lua rerun.
+
+Final code-only report `artifacts/runtime-tests/20261003-201303-27d54fd4/` passed
+336 Python/Lua tests, Java unit/components and exact hook checks, C++ core and real socket
+round-trips including WALK/RUN travel plans. Lint passes. The last compatibility report
+passes code/hook layers; remaining migration/native/watched/two-client approval gates stay
+blocked. No client was launched, new Lua was not installed into the running watched
+client, and no visual acceptance or two-client agreement is inferred. The currently
+running watched server/client retain their earlier build and need coordinated reload.
+
+## Plan-driven comparison: first native attempt (2026-10-03)
+
+Travel goals, worker/Lua fallback, action-gait execution and controller diagnostics are
+implemented in the 42.21 worktree. Code-only report `20261003-194624-415f2f35` passed Python/Lua,
+Java components/hooks and C++ core/socket tests. The first compile attempt failed on an
+ambiguous protobuf namespace in the new C++ test; fixed, original failure report preserved.
+Latest debug presentation test also passes. Compatibility code/hook layers pass; existing
+disposable/native/watched/two-client gates remain blocked.
+
+Native planner world `20261003-194818-889714`, epoch
+`dfd1febe-f90b-45ee-92c6-027305c75a69`, agent
+`91929822616be4a05cfba944c0bf8f587767bf9fcec06f1848093f82074488b6`, completed
+eight existing routine/reaction/reuse rounds and accepted both travel proposals, then
+failed `stride_interrupted:1:BLOCKED`. No comparison pass is claimed. Server and worker
+stopped; four constructed bodies, two parked and two still owned by this archived world.
+Those assignments remain quarantined offline, not reclaimed or counted as cleaned.
+Focused native retry `20261003-195542-0eba41` failed with `observation_missing` at
+27 tiles; a bounded 500 ms/two-tile perception handoff now carries completed sweep
+pulses across Java/Lua decision scheduling, invalidates on unloaded pages/threats, and
+clears only after Lua consumes them. Detached safety/cadence tests cover this boundary.
+Next retry `20261003-200233-f99adb` reached the RUN destination but the same unknown
+sweep prevented confirmation of the matching native arrival. The model now confirms
+an already completed exact movement receipt while unknown, without starting another
+action. Completion and stale-receipt/next-leg safety are Lua-tested. Both failed worlds
+remain stopped with two parked/two occupied, in separate offline quarantine receipts.
+Focused street setup `20261003-200622-fa6f9d` failed before assignments because its
+preflight counted asynchronously unloaded lanes as obstacles. It retains four parked
+bodies, zero occupied. Preflight now waits for loading. The focused and full native
+comparisons use the same open street and five-tile spacing as the watched fixture;
+the original house-side strip caused native detours and was not an equal-path fixture.
+No speed pass or visual acceptance has been inferred from these failures.
+
+Added focused `civilian-headless travel` coverage and bounded progress/failure diagnostics
+before retrying. Live watched services/client remain on their earlier build.
 
 ## Watched navigation and overlay feedback (2026-10-03)
 

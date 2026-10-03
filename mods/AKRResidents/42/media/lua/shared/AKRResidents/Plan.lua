@@ -19,6 +19,44 @@ function G.ensure(r)
     end
     return r.goalPlan
 end
+-- Travel is a committed one-milestone goal, not a shortened house routine.
+function G.finished(r)
+    local g = G.ensure(r)
+    return g.phase >= (g.goal == "civilian_travel" and 1 or 3)
+end
+function G.assignTravel(r, target, gait)
+    local g = G.ensure(r)
+    assert(r.life ~= "DEAD" and r.state ~= "TERMINAL", "terminal_resident")
+    assert(not G.current(r) and g.phase == 0 and g.revision == 0, "goal_already_started")
+    assert(gait == "WALK" or gait == "RUN", "invalid_travel_gait")
+    for _, key in ipairs({ "x", "y", "z" }) do
+        local value = target and target[key]
+        assert(
+            type(value) == "number" and value == value and math.abs(value) < 1000000,
+            "invalid_travel_target"
+        )
+    end
+    assert(
+        target.x >= 0
+            and target.x <= 100000
+            and target.y >= 0
+            and target.y <= 100000
+            and target.z >= -32
+            and target.z <= 32
+            and target.z == math.floor(target.z),
+        "invalid_travel_target"
+    )
+    g.goal = "civilian_travel"
+    g.activity = P.copy(target)
+    g.locomotion = gait
+    r.planEnabled = true
+end
+local function gait(a)
+    if type(a.locomotion) == "number" then
+        return ({ [1] = "IDLE", [2] = "WALK", [3] = "RUN" })[a.locomotion]
+    end
+    return a.locomotion
+end
 function G.current(r)
     local g = G.ensure(r)
     return g.actions[g.cursor]
@@ -36,23 +74,19 @@ function G.accept(r, p)
     then
         return false, "stale_plan"
     end
-    if G.current(r) or g.phase >= 3 then
+    if G.current(r) or G.finished(r) then
         return false, "committed_action"
     end
-    if
-        p.goal ~= "civilian_routine"
-        or type(p.actions) ~= "table"
-        or #p.actions < 1
-        or #p.actions > 6
-    then
+    if p.goal ~= g.goal or type(p.actions) ~= "table" or #p.actions < 1 or #p.actions > 6 then
         return false, "unsupported_plan"
     end
     local activityKind = g.collectItem and "COLLECT" or "WAIT"
-    local expected = ({
-        [0] = { "WALK", activityKind, "WALK" },
-        [1] = { activityKind, "WALK" },
-        [2] = { "WALK" },
-    })[g.phase]
+    local expected = g.goal == "civilian_travel" and { "WALK" }
+        or ({
+            [0] = { "WALK", activityKind, "WALK" },
+            [1] = { activityKind, "WALK" },
+            [2] = { "WALK" },
+        })[g.phase]
     if #p.actions ~= #expected then
         return false, "routine_shape"
     end
@@ -60,12 +94,14 @@ function G.accept(r, p)
         local kind = type(a.kind) == "number"
                 and ({ [1] = "WAIT", [2] = "WALK", [19] = "COLLECT" })[a.kind]
             or a.kind
-        local target = (expected[i] == "WAIT" or expected[i] == "COLLECT") and g.activity
+        local target = g.goal == "civilian_travel" and g.activity
+            or (expected[i] == "WAIT" or expected[i] == "COLLECT") and g.activity
             or (i == #expected and g.home or g.activity)
         if
             kind ~= expected[i]
             or type(a.id) ~= "string"
             or #a.id > 160
+            or (g.goal == "civilian_travel" and gait(a) ~= g.locomotion)
             or not a.target
             or a.target.x ~= target.x
             or a.target.y ~= target.y
@@ -76,6 +112,7 @@ function G.accept(r, p)
     end
     g.actions = P.copy(p.actions)
     for _, a in ipairs(g.actions) do
+        a.locomotion = gait(a) or ((a.kind == 2 or a.kind == "WALK") and "WALK" or "IDLE")
         if type(a.kind) == "number" then
             a.kind = ({ [1] = "WAIT", [2] = "WALK", [19] = "COLLECT" })[a.kind]
         end
@@ -91,7 +128,7 @@ function G.fallback(r)
         return
     end
     local g = G.ensure(r)
-    if G.current(r) or g.phase >= 3 then
+    if G.current(r) or G.finished(r) then
         return
     end
     g.revision = g.revision + 1
@@ -102,16 +139,20 @@ function G.fallback(r)
             id = r.id .. ":local:" .. g.revision .. ":" .. #g.actions,
             kind = kind,
             target = P.copy(target),
-            locomotion = kind == "WALK" and "WALK" or "IDLE",
+            locomotion = kind == "WALK" and (g.locomotion or "WALK") or "IDLE",
         }
     end
-    if g.phase == 0 then
+    if g.goal == "civilian_travel" then
         add("WALK", g.activity)
+    else
+        if g.phase == 0 then
+            add("WALK", g.activity)
+        end
+        if g.phase <= 1 then
+            add(g.collectItem and "COLLECT" or "WAIT", g.activity)
+        end
+        add("WALK", g.home)
     end
-    if g.phase <= 1 then
-        add(g.collectItem and "COLLECT" or "WAIT", g.activity)
-    end
-    add("WALK", g.home)
     g.status = "active"
     g.source = "fallback"
 end
@@ -133,7 +174,7 @@ function G.complete(r, id)
     g.phase = g.phase + 1
     g.cursor = g.cursor + 1
     g.facts = g.facts + 1
-    g.status = g.phase >= 3 and "complete" or "active"
+    g.status = G.finished(r) and "complete" or "active"
     return true
 end
 function G.outcome(r, a, state, reason)
@@ -157,7 +198,7 @@ function G.cancelCurrent(r, state, reason)
     g.actions = {}
     g.cursor = 1
     g.facts = g.facts + 1
-    if g.phase < 3 then
+    if not G.finished(r) then
         g.status = "needs_plan"
     end
     return r

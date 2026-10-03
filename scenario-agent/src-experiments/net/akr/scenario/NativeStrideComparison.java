@@ -1,72 +1,85 @@
 package net.akr.scenario;
 
-import static net.akr.scenario.npc.core.CivilianNavigation.*;
-
 import java.util.*;
-import net.akr.scenario.npc.core.CivilianPool;
-import net.akr.scenario.npc.core.CivilianTraversal;
 import zombie.characters.IsoPlayer;
 
-/** Two simultaneous 50-tile tracks through the same bounded native executor. */
+/** Measures two ordinary plan-driven controllers; owns no path or movement executor. */
 final class NativeStrideComparison {
-  private final CivilianTraversal[] paths = new CivilianTraversal[2];
-  private final Tile[] starts = new Tile[2];
-  private final CivilianPool.Token[] tokens;
-  private final CivilianPool<IsoPlayer> pool;
+  private final NativeResidentController[] controllers;
   private final IsoPlayer[] bodies;
-  private final long[] revisions = {1, 1};
-  private long began;
+  private final double[] startX = new double[2], startY = new double[2];
+  private final long[] firstMotion = new long[2];
+  private long preparingAt, releasedAt;
   final double[] seconds = new double[2];
+  final double[] preparationSeconds = new double[2];
 
-  NativeStrideComparison(
-      CivilianPool<IsoPlayer> pool,
-      NativeCivilianActors actors,
-      CivilianPool.Token[] tokens,
-      IsoPlayer[] bodies) {
-    this.pool = pool;
-    this.tokens = tokens;
-    this.bodies = bodies;
+  NativeStrideComparison(NativeResidentController[] controllers, IsoPlayer[] bodies) {
+    if (controllers.length != 2 || bodies.length != 2)
+      throw new IllegalArgumentException("stride_requires_two_controllers");
+    this.controllers = controllers.clone();
+    this.bodies = bodies.clone();
     for (int i = 0; i < 2; i++) {
-      starts[i] =
-          new Tile((int) Math.floor(bodies[i].getX()), (int) Math.floor(bodies[i].getY()), 0);
-      var port = new NativeCivilianTraversal(tokens[i], bodies[i], actors);
-      port.speed(i == 0 ? 1.45 : 2.6);
-      paths[i] = new CivilianTraversal(port);
-      if (!pool.acceptIntent(tokens[i], 1)) throw new IllegalStateException("stride_identity");
-      paths[i].start(route(i, 0, 8));
+      startX[i] = bodies[i].getX();
+      startY[i] = bodies[i].getY();
+      controllers[i].holdFixtureMovement(true);
     }
   }
 
-  private Result route(int actor, int from, int to) {
-    var steps = new ArrayList<Step>();
-    for (int i = from; i <= to; i++)
-      steps.add(new Step(new Tile(starts[actor].x(), starts[actor].y() + i, 0), Action.WALK));
-    return new Result(new Key(tokens[actor], revisions[actor], 1), Status.FOUND, steps, 0, 0);
-  }
-
+  /** Observe after the caller ticks each controller exactly once, including during preparation. */
   boolean tick(long now) {
-    if (began == 0) began = now;
-    if (now - began > 60_000_000_000L) throw new IllegalStateException("stride_timeout");
+    if (preparingAt == 0) preparingAt = now;
+    for (int i = 0; i < 2; i++)
+      if (controllers[i].unresolved() || !bodies[i].isAlive())
+        throw new IllegalStateException("stride_controller_failed:" + i);
+    if (releasedAt == 0) {
+      if (now - preparingAt > 60_000_000_000L)
+        throw new IllegalStateException("stride_preparation_timeout");
+      for (int i = 0; i < 2; i++) {
+        if (Math.hypot(bodies[i].getX() - startX[i], bodies[i].getY() - startY[i]) > .02)
+          throw new IllegalStateException("stride_moved_before_release:" + i);
+        if (controllers[i].movementReady() && preparationSeconds[i] == 0)
+          preparationSeconds[i] = (now - preparingAt) / 1e9;
+      }
+      if (controllers[0].movementReady() && controllers[1].movementReady()) {
+        releasedAt = now;
+        for (var controller : controllers) controller.holdFixtureMovement(false);
+      }
+      return false;
+    }
+    if (now - releasedAt > 60_000_000_000L) throw new IllegalStateException("stride_timeout");
     for (int i = 0; i < 2; i++) {
+      var controller = controllers[i];
+      if (controller.unresolved() || !bodies[i].isAlive())
+        throw new IllegalStateException("stride_controller_failed:" + i);
+      if (controller.bufferedSteps() > 8) throw new IllegalStateException("stride_window:" + i);
       if (seconds[i] > 0) continue;
-      var path = paths[i];
-      path.tick(path.view().key());
-      if (path.view().phase() == CivilianTraversal.Phase.COMPLETE) {
-        if (path.completedEdges() != 50 || Math.abs(bodies[i].getY() - starts[i].y() - 50.5) > .02)
+      if (firstMotion[i] == 0
+          && Math.hypot(bodies[i].getX() - startX[i], bodies[i].getY() - startY[i]) > .001)
+        firstMotion[i] = now;
+      if (!Set.of("WALK", "IDLE").contains(controller.state()))
+        throw new IllegalStateException(
+            "stride_interrupted:"
+                + i
+                + ":"
+                + controller.state()
+                + ":"
+                + controller.interruptReason()
+                + ":"
+                + controller.logical().rawget("reason")
+                + ":"
+                + controller.actualPosition()
+                + ":"
+                + controller.perceptionDiagnostic()
+                + ":"
+                + controller.wireTrace());
+      if ("completed".equals(controller.executionStatus())) {
+        if (firstMotion[i] == 0
+            || controller.completedEdges() != 50
+            || Math.abs(bodies[i].getY() - startY[i] - 50) > .15
+            || Math.abs(bodies[i].getX() - startX[i]) > .15)
           throw new IllegalStateException("stride_distance:" + i);
-        seconds[i] = (now - began) / 1e9;
-        continue;
+        seconds[i] = (now - firstMotion[i]) / 1e9;
       }
-      if (path.view().phase() != CivilianTraversal.Phase.RUNNING)
-        throw new IllegalStateException("stride_blocked:" + i + ":" + path.view().reason());
-      int tail = path.route().route().getLast().at().y() - starts[i].y();
-      if (!path.hasReplacement() && path.buffered() <= 4 && tail < 50) {
-        revisions[i]++;
-        if (!pool.acceptIntent(tokens[i], revisions[i])
-            || !path.replaceAtBoundary(route(i, tail, Math.min(50, tail + 8))))
-          throw new IllegalStateException("stride_refill");
-      }
-      if (path.buffered() > 8) throw new IllegalStateException("stride_window");
     }
     if (seconds[0] > 0 && seconds[1] > 0) {
       if (seconds[0] / seconds[1] < 1.7)
@@ -76,7 +89,8 @@ final class NativeStrideComparison {
     return false;
   }
 
+  /** Stop only these controllers; the owning harness still disposes and retires their bodies. */
   void cancel() {
-    for (var path : paths) path.cancel();
+    for (var controller : controllers) controller.stop();
   }
 }

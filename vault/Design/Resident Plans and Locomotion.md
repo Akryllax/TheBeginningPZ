@@ -254,3 +254,47 @@ with DONE/NOW/NEXT and preparation state, and starts rejected-path visibility en
 Full identity validation is unchanged. A cached detail response for a previous selection
 is ignored; summaries do not change the chosen mode. The updated controls/cards remain
 pending a fresh-client visual check. No unreported GOAP search tree is fabricated.
+
+
+## Plan-driven travel comparison (2026-10-03)
+
+`STRIDE_COMPARE` now assigns two real `civilian_travel` goals through AKRResidents,
+the C++ worker and NativeResidentController. Each has one WALK action with a requested
+WALK or RUN gait and a destination 50 tiles down its checked parallel lane. Native
+pathfinding, collision, action admission, receipts and the normal bounded execution
+window remain responsible for movement. NativeStrideComparison only observes readiness,
+coordinates, completion and timing; it owns no traversal or handcrafted route.
+
+The additive `ExecutionContext.requested_locomotion` field is tag 12. Existing `activity`
+is the travel destination and `goal` selects travel versus the three-milestone routine.
+Absent gait remains WALK in the worker. Travel adoption checks exact destination/gait,
+resident identity/generation and facts/plan revisions. Travel finishes at phase one;
+existing routine completion remains phase three. Lua fallback produces the same one-way
+action. Threats/reactions retain their existing priority and engine constraints.
+
+Both controllers prepare while movement is held, then release together. Preparation
+and movement times are separate; movement timing starts at first measured displacement.
+Each controller receives one tick per harness frame. The comparison requires 50 completed
+edges, endpoint agreement within 0.15 tiles and RUN/WALK speed ratio >=1.7; interruption
+invalidates this calm comparison instead of being counted as speed success.
+
+The native planner fixture runs worker and explicit fallback rounds on the same four
+prewarmed bodies, requiring the expected source, completion receipts and exact parking.
+The fallback round commits the ordinary fallback through the model API before the healthy
+worker proposes; it tests fallback execution, not an IPC outage/reconnect.
+Debug action cards display locomotion and execution status from the same controllers.
+A one-action plan has no speculative successor. Watched presentation and two-client
+agreement remain separate acceptance gates.
+
+
+The first native integration exposed two existing observation/execution boundaries:
+completed calm sweeps could be lost between the two decision cadences, and unknown
+perception prevented an exact native arrival from completing. A bounded perception
+handoff retains calm evidence for at most 500 ms and two tiles, invalidates immediately
+on unloaded pages/threats, and acknowledges only actual Lua consumption. Unknown
+perception may confirm a matching physically reached destination, but cannot authorize
+WAIT/COLLECT or a new path/action. Stale arrival revisions cannot advance milestones.
+The focused `./dayone civilian-headless travel` command runs just the two comparison
+rounds; `planner` retains the eight existing routine/gait/reaction rounds as well.
+Both comparisons use the watched test's open street. Unloaded preflight data waits;
+it is never treated as empty, passable or a reason to silently reject every lane.

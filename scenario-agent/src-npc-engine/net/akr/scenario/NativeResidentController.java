@@ -76,7 +76,8 @@ public final class NativeResidentController {
     while (rejections.size() > 2) rejections.removeFirst();
   }
 
-  private net.akr.scenario.npc.core.CivilianPerception.Observation pendingKnown;
+  private final net.akr.scenario.npc.core.CivilianPerceptionLatch perceptionLatch =
+      new net.akr.scenario.npc.core.CivilianPerceptionLatch();
   public int preparationHits, preparationDiscards;
   private int nativeRoutes, rejectedNativeRoutes, groundAlternatives;
   private final Set<Action> pendingTraversal = EnumSet.noneOf(Action.class);
@@ -117,6 +118,30 @@ public final class NativeResidentController {
     nativeRoutineRouting = true;
   }
 
+  /** Assign a one-way goal before any proposal or action has been committed. */
+  void assignTravel(Tile destination, String gait) {
+    call(
+        "assignTravel",
+        resident,
+        point(destination.x() + .5, destination.y() + .5, destination.z()),
+        gait);
+    nativeRoutineRouting();
+  }
+
+  /** Exercise the same Lua fallback used during worker absence in a native fixture. */
+  void useLocalPlan() {
+    call("fallbackPlan", resident);
+  }
+
+  /** A held controller has a committed action and checked execution window ready to release. */
+  boolean movementReady() {
+    return state().equals("WALK")
+        && currentAction() != null
+        && bufferedSteps() > 0
+        && traversal != null
+        && traversal.view().phase() == CivilianTraversal.Phase.RUNNING;
+  }
+
   private int captureRadius;
   private final CivilianGeometryCache geometry;
   private final ArrayDeque<String> transitions = new ArrayDeque<>();
@@ -133,6 +158,8 @@ public final class NativeResidentController {
     row.rawset("generation", (double) token.generation());
     row.rawset("id", token.resident());
     row.rawset("state", state());
+    row.rawset("gait", gait());
+    row.rawset("execution", executionStatus());
     row.rawset("goal", goal());
     row.rawset("action", actionId());
     row.rawset("revision", (double) revision);
@@ -178,6 +205,7 @@ public final class NativeResidentController {
           var ca = table();
           ca.rawset("id", a.rawget("id"));
           ca.rawset("kind", a.rawget("kind"));
+          ca.rawset("locomotion", a.rawget("locomotion"));
           copy.rawset((double) j, ca);
         }
         row.rawset("actions", copy);
@@ -554,6 +582,7 @@ public final class NativeResidentController {
 
   /** Request a bounded movement stop without discarding the retained resident goal. */
   public void stop() {
+    perceptionLatch.clear();
     discardPreparation();
     if (traversal != null) traversal.cancel();
     clearCandidate();
@@ -677,19 +706,14 @@ public final class NativeResidentController {
       component = System.nanoTime();
       var observed = perception.sample(tile(), 32, now);
       if (!observed.threats().isEmpty()) {
-        pendingKnown = null;
         discardPreparation();
-      } else if (observed.known()) pendingKnown = observed;
+      }
+      perceptionLatch.observe(observed, tile(), perception.unloadedThisSample());
 
       perceptionWork.add(System.nanoTime() - component);
       if (now < nextDecision) return;
       nextDecision = now + 200_000_000L;
-      if (!observed.known()
-          && pendingKnown != null
-          && now - pendingKnown.sampledAt() <= 200_000_000L
-          && !perception.diagnostic(now).contains("unloaded_square")) observed = pendingKnown;
-      pendingKnown = null;
-      if (observed.known() && observed.threats().isEmpty() && !reacting && online) prepareTick(now);
+      observed = perceptionLatch.choose(observed, tile(), now);
 
       decisions++;
       component = System.nanoTime();
@@ -796,6 +820,8 @@ public final class NativeResidentController {
       if (traversal != null && traversal.view().phase() == CivilianTraversal.Phase.COMPLETE)
         o.rawset("arrivedRevision", (double) routeKey.actionRevision());
       var intents = call("tick", resident, now / 1e9, o);
+      if (resident.rawget("lastKnown") instanceof Number accepted
+          && Math.abs(accepted.doubleValue() - now / 1e9) < .000001) perceptionLatch.clear();
       for (int i = 1; i <= 8; i++) {
         Object value = intents.rawget((double) i);
         if (value == null) break;

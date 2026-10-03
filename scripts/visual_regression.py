@@ -24,7 +24,7 @@ def catalogue():
                 "mode": "runtime",
                 "definition": definition,
                 "observe": {
-                    "STRIDE_COMPARE": "Two civilians travel 50 tiles: runner faster; both smooth, human appearance, footsteps.",
+                    "STRIDE_COMPARE": "Two civilian travel plans cover parallel 50-tile lanes: real current action and WALK/RUN gait in debug cards, runner faster, both smooth and human with footsteps; preparation reported separately.",
                     "ROUTINE": "One civilian walks out, waits at activity, returns to its starting point; no teleport or stale goal.",
                     "LOCOMOTION": "Walk/run, changes of direction, soft cancellation and resumption; no wall clipping or position jumps.",
                     "OPEN_ESCAPE": "Civilian notices native zombie and escapes using native movement.",

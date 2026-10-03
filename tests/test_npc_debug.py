@@ -218,3 +218,20 @@ def test_server_accepts_all_selection_with_same_rate_limit(vm):
       now=1250;tick();assert(captures[2]==-1)
       now=1500;tick();assert(captures[3]==-2)
     """)
+
+
+def test_travel_debug_shows_running_leg_and_real_execution(vm):
+    client(vm)
+    vm.execute("""
+      local s=snapshot(1);local r=s.rows[1]
+      r.goal='civilian_travel';r.state='WALK';r.execution='executing';r.source='worker'
+      r.actions[1].locomotion='RUN'
+      accept('AKRDevTools','npcDebugSnapshot',s)
+      texts={};AKRNpcDebug.panel:prerender()
+      local run,execution=false,false
+      for _,text in ipairs(texts)do
+        run=run or text:find('NOW  Leg 1: RUN',1,true)~=nil
+        execution=execution or text:find('WALK | executing | Planner: worker',1,true)~=nil
+      end
+      assert(run and execution)
+    """)

@@ -41,13 +41,18 @@ The prior uncertain watched world must remain preserved.
 
 ## Persistent resident plans and locomotion
 
+`./dayone civilian-headless travel` runs only the plan-driven WALK/RUN comparison
+with separate worker and explicit Lua-fallback rounds, on the same open street as the
+watched fixture. It retains the four prewarmed bodies between rounds.
+
 `./dayone civilian-headless planner` runs an isolated native routine, gait and reaction
 fixture with the real project-local C++ worker. Build the worker with
 `python3 scripts/build_npc_service.py --test --bundle` first. The fixture owns its worker
 container identity, private socket and logs. The worker runs in the same security/IPC
 namespace and stops with its disposable server.
 The normal .132 game and production .160 services are unaffected.
-It checks eight assignments over four prewarmed bodies, stock movement-field wire
+It checks eight routine assignments plus four plan-driven comparison assignments over
+four prewarmed bodies, stock movement-field wire
 round-trips, an eight-edge RUN continuation without intermediate IDLE, deferred stopping
 at the next tile boundary, native reaction recovery and acknowledged terminal receipts.
 The prerequisite Java suite includes actual IPC disconnect/retry coverage. These are
@@ -79,7 +84,8 @@ one defense/escape, then three waves of four. It uses the same server epoch and 
 initialized bodies; no restart between successfully cleaned cases. Narrow diagnostic
 runs are `run compare`, `run gait`, `run open`, `run injury`, `run defense` and `run defense 4`; they never stand
 in for the full batch. `run compare` requests exactly two civilians, zero zombies,
-parallel 50-tile WALK/RUN tracks and independent timing. Both lanes are checked with
+parallel 50-tile WALK/RUN travel goals and independent timing. Both use the normal resident
+planner/controller; preparation time and worker/fallback source are reported separately. Both lanes are checked with
 native collision before countdown. A new engine/Lua build still needs deployment/reload.
 The opening locomotion case now walks four tiles, runs eight with a staged path handoff,
 turns back and requests a deferred stop on the first edge, holds still for two seconds,

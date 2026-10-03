@@ -507,6 +507,11 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
             c.collection = house.collection(c.actor, c.token.resident());
             c.controller.collectAtActivity(c.collection);
           }
+          if (comparison())
+            c.controller.assignTravel(
+                new CivilianNavigation.Tile(
+                    (int) Math.floor(c.actor.getX()), (int) Math.floor(c.actor.getY()) + 50, 0),
+                c.slot == 0 ? "WALK" : "RUN");
           if (lifecycle()) c.controller.stationaryDefenseFixture();
           c.original = c.actor;
           c.deadToken = c.token;
@@ -525,9 +530,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
         if (comparison())
           stride =
               new NativeStrideComparison(
-                  pool,
-                  actors,
-                  pairs.stream().map(c -> c.token).toArray(CivilianPool.Token[]::new),
+                  pairs.stream().map(c -> c.controller).toArray(NativeResidentController[]::new),
                   pairs.stream().map(c -> c.actor).toArray(IsoPlayer[]::new));
         activeAt = now;
         stage("RUNNING");
@@ -685,6 +688,9 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     }
     if (comparison()) {
       for (Pair c : pairs) {
+        long begin = System.nanoTime();
+        c.controller.tick(now, true);
+        controllerWork.add(System.nanoTime() - begin);
         require(c.actor.isAlive(), "stride_actor_dead");
         if (c.actor.getAttackedBy() instanceof IsoPlayer other && !NativeCivilianActors.owns(other))
           throw new IllegalStateException("observer_interference");
@@ -699,7 +705,17 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
                 + String.format(Locale.ROOT, "%.2f", stride.seconds[0])
                 + "s, RUN "
                 + String.format(Locale.ROOT, "%.2f", stride.seconds[1])
-                + "s. Holding for visual feedback.");
+                + "s. Plans: "
+                + pairs.get(0).controller.planSource()
+                + "/"
+                + pairs.get(1).controller.planSource()
+                + ". Preparation WALK/RUN: "
+                + String.format(
+                    Locale.ROOT,
+                    "%.2f/%.2fs",
+                    stride.preparationSeconds[0],
+                    stride.preparationSeconds[1])
+                + ". Holding for visual feedback.");
       }
       heartbeat();
       publishConfig();

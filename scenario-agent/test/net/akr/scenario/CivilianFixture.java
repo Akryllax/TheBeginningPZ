@@ -10,6 +10,7 @@ import net.akr.scenario.npc.core.CivilianGraphCapture;
 import net.akr.scenario.npc.core.CivilianNavigation;
 import net.akr.scenario.npc.core.CivilianPathRequests;
 import net.akr.scenario.npc.core.CivilianPerception;
+import net.akr.scenario.npc.core.CivilianPerceptionLatch;
 import net.akr.scenario.npc.core.CivilianPool;
 import net.akr.scenario.npc.core.CivilianTraversal;
 
@@ -638,6 +639,38 @@ final class CivilianFixture {
     check(!last.known() && last.threats().isEmpty(), "changed area is unknown, not empty-safe");
   }
 
+  static void perceptionHandoff() {
+    var latch = new CivilianPerceptionLatch();
+    var at = new Tile(0, 0, 0);
+    var known = new CivilianPerception.Observation(true, List.of(), 0, 100_000_000L);
+    var unknown = new CivilianPerception.Observation(false, List.of(), 32, 300_000_001L);
+    latch.observe(known, at, false);
+    check(
+        latch.choose(unknown, at, 300_000_001L).known(),
+        "completion survives 200ms cadence jitter");
+    check(latch.choose(unknown, at, 400_000_000L).known(), "unconsumed pulse survives Lua cadence");
+    latch.clear();
+    check(!latch.choose(unknown, at, 400_000_000L).known(), "consumed pulse cleared");
+    latch.observe(known, at, false);
+    check(!latch.choose(unknown, at, 600_000_001L).known(), "old pulse cannot authorize actions");
+    latch.observe(known, at, false);
+    check(
+        !latch.choose(unknown, new Tile(3, 0, 0), 200_000_000L).known(),
+        "moved-away evidence rejected");
+    latch.observe(known, at, false);
+    check(!latch.choose(unknown, new Tile(0, 0, 1), 200_000_000L).known(), "other floor rejected");
+    latch.observe(known, at, false);
+    latch.observe(unknown, at, true);
+    check(!latch.choose(unknown, at, 200_000_000L).known(), "unloaded page invalidates pulse");
+    latch.observe(known, at, false);
+    latch.observe(
+        new CivilianPerception.Observation(
+            true, List.of(new CivilianPerception.Threat("z", at, true, false)), 32, 200_000_000L),
+        at,
+        false);
+    check(!latch.choose(unknown, at, 200_000_000L).known(), "new threat invalidates calm pulse");
+  }
+
   static void run() {
     pool();
     deathLifecycle();
@@ -647,6 +680,7 @@ final class CivilianFixture {
     requests();
     traversal();
     perception();
+    perceptionHandoff();
     System.out.println(
         "Civilian pool, death lifecycle, navigation, stress and traversal contracts passed"
             + " (detached)");

@@ -415,3 +415,104 @@ def test_path_watchdog_requires_real_progress_and_has_absolute_limit(lua):
         o.pathProgress=20;M.tick(r,20,o)
         assert(r.state=='BLOCKED' and r.reason=='path_timeout')
     """)
+
+
+@pytest.mark.parametrize("gait,wire_gait", [("WALK", 2), ("RUN", 3)])
+def test_travel_worker_and_fallback_execute_committed_gait(lua, gait, wire_gait):
+    lua.globals().wanted_gait = gait
+    lua.globals().wire_gait = wire_gait
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        for _,source in ipairs({'worker','fallback'}) do
+            local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+            local target={x=5,y=55,z=0}
+            M.assignTravel(r,target,wanted_gait);target.y=999
+            if source=='worker' then
+                assert(G.accept(r,{resident_id='p',generation=1,based_on_revision=1,
+                  plan_revision=2,goal='civilian_travel',actions={
+                    {id='travel',kind=2,locomotion=wire_gait,target={x=5,y=55,z=0}}}}))
+            else M.fallbackPlan(r) end
+            local action=G.current(r);assert(action.locomotion==wanted_gait)
+            local o=observation();local out=M.tick(r,0,o)
+            assert(find(out,'navigate').target.y==55 and r.state=='WALK')
+            o.path={status='found',revision=r.revision,generation=r.generation,route={}}
+            assert(find(M.tick(r,.25,o),'follow').gait==wanted_gait);o.path=nil
+            o.arrivedRevision=r.followRevision;o.goalReached=true
+            M.tick(r,.5,o)
+            assert(G.finished(r) and r.goalPlan.status=='complete' and r.state=='IDLE')
+            assert(#r.goalPlan.outcomes==1 and not G.complete(r,action.id))
+            assert(#M.tick(r,10,o)==0 and #r.goalPlan.actions==1)
+        end
+    """)
+
+
+def test_travel_rejects_bad_proposals_and_started_goal_replacement(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        assert(not pcall(M.assignTravel,r,{x=5,y=55,z=0},'SPRINT'))
+        assert(not pcall(M.assignTravel,r,{x=0/0,y=55,z=0},'RUN'))
+        assert(not pcall(M.assignTravel,r,{x=5,y=55,z=.5},'RUN'))
+        M.assignTravel(r,{x=5,y=55,z=0},'RUN')
+        local a={id='travel',kind=2,locomotion=2,target={x=5,y=55,z=0}}
+        local p={resident_id='p',generation=1,based_on_revision=1,
+          plan_revision=2,goal='civilian_travel',actions={a}}
+        assert(not G.accept(r,p));a.locomotion=3;a.target.y=54
+        assert(not G.accept(r,p));a.target.y=55;p.generation=0
+        assert(not G.accept(r,p));p.generation=1
+        assert(G.accept(r,p));assert(not G.accept(r,p))
+        assert(not pcall(M.assignTravel,r,{x=5,y=66,z=0},'WALK'))
+        G.cancelCurrent(r,'cancelled','path_blocked')
+        assert(not G.finished(r) and r.goalPlan.status=='needs_plan')
+        G.fallback(r);assert(G.current(r).target.y==55 and G.current(r).locomotion=='RUN')
+    """)
+
+
+def test_travel_goal_survives_reaction_and_pool_rebind(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan';local saved={}
+        local r=M.bind(saved,'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        M.assignTravel(r,{x=5,y=55,z=0},'RUN');G.fallback(r)
+        local a=G.current(r);local o=observation();M.tick(r,0,o)
+        o.path={status='found',revision=r.revision,generation=r.generation,route={}}
+        M.tick(r,.25,o);o.path=nil;o.reacting=true;M.tick(r,.5,o)
+        assert(r.goalPlan.goal=='civilian_travel' and G.current(r).id==a.id)
+        o.reacting=false;M.tick(r,1,o)
+        M.detach(r);r=M.bind(saved,'p',7,{x=5,y=15,z=0},{{x=99,y=99,z=0}},2)
+        assert(r.goalPlan.goal=='civilian_travel' and G.current(r).target.y==55)
+        assert(G.current(r).locomotion=='RUN' and not G.finished(r))
+    """)
+
+
+def test_travel_confirms_native_arrival_during_unknown_sweep_without_new_action(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        M.assignTravel(r,{x=5,y=55,z=0},'RUN');G.fallback(r)
+        local o=observation();M.tick(r,0,o)
+        o.path={status='found',revision=r.revision,generation=r.generation,route={}}
+        M.tick(r,.25,o);o.path=nil
+        o.known=false;o.goalReached=true;o.routeSafe=false;o.arrivedRevision=r.followRevision
+        local out=M.tick(r,4,o)
+        assert(G.finished(r) and r.state=='IDLE' and not r.moving and #out==0)
+        assert(#r.goalPlan.outcomes==1)
+        M.tick(r,5,o);assert(#r.goalPlan.outcomes==1 and r.state=="IDLE")
+    """)
+
+
+def test_unknown_arrival_does_not_authorize_next_routine_leg_or_stale_receipt(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        for _,stale in ipairs({true,false}) do
+            local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+            G.fallback(r);local o=observation();M.tick(r,0,o)
+            o.path={status='found',revision=r.revision,generation=r.generation,route={}}
+            M.tick(r,.25,o);o.path=nil
+            o.known=false;o.goalReached=true;o.routeSafe=false
+            o.arrivedRevision=stale and r.followRevision-1 or r.followRevision
+            local out=M.tick(r,4,o)
+            assert(not find(out,'navigate') and r.state=='BLOCKED')
+            assert(r.goalPlan.phase==(stale and 0 or 1))
+            assert(r.goalPlan.waitRemaining==2)
+        end
+    """)

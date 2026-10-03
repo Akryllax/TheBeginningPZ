@@ -45,7 +45,7 @@ final class HeadlessCivilianHarness {
   private CivilianPool.Token combatToken;
   private IsoPlayer combatBody;
   private IsoZombie combatZombie;
-  private final boolean combatProbe, plannerEnabled;
+  private final boolean combatProbe, plannerEnabled, travelOnly;
   private NativeRoutineBatch routine;
   private final boolean houseEnabled;
   private NativeHouseRoutineBatch house;
@@ -89,6 +89,9 @@ final class HeadlessCivilianHarness {
     this.epoch = epoch;
     houseEnabled = Boolean.parseBoolean(p.getProperty("headless.house", "false"));
     plannerEnabled = Boolean.parseBoolean(p.getProperty("headless.planner", "false"));
+    travelOnly = Boolean.parseBoolean(p.getProperty("headless.travel_only", "false"));
+    if (travelOnly && !plannerEnabled)
+      throw new IllegalArgumentException("travel_requires_planner");
     combatProbe = Boolean.parseBoolean(p.getProperty("headless.combat_probe", "false"));
     survivalEnabled = Boolean.parseBoolean(p.getProperty("headless.survival", "false"));
   }
@@ -152,11 +155,11 @@ final class HeadlessCivilianHarness {
         if (routine == null) {
           findGround();
           if (start == null) return;
-          routine = new NativeRoutineBatch(epoch, start);
+          routine = new NativeRoutineBatch(epoch, start, travelOnly);
         }
         if (routine.tick(begin)) {
           pass(
-              "native_worker_routine_run_reaction",
+              travelOnly ? "native_travel_worker_fallback" : "native_worker_routine_run_reaction",
               "worker_plans="
                   + routine.workerPlans
                   + " assignments="

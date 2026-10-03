@@ -27,7 +27,7 @@ public final class CivilianPerception {
   private final Map<String, Seen> seen = new LinkedHashMap<>();
   private Tile origin;
   private int cursor, offset, squares, loaded;
-  private boolean known, completedCycle;
+  private boolean known, completedCycle, sampleUnloaded;
   private long cycleStarted, lastSight = -1;
   private String rejection = "none";
 
@@ -40,6 +40,13 @@ public final class CivilianPerception {
         + cursor
         + ",last_rejection="
         + rejection;
+  }
+
+  /**
+   * Whether this exact sample encountered missing geometry, independent of older diagnostic text.
+   */
+  public boolean unloadedThisSample() {
+    return sampleUnloaded;
   }
 
   public CivilianPerception(Source source) {
@@ -57,6 +64,7 @@ public final class CivilianPerception {
       cycleStarted = now;
     }
     completedCycle = false;
+    sampleUnloaded = false;
     seen.entrySet()
         .removeIf(
             e -> {
@@ -71,6 +79,7 @@ public final class CivilianPerception {
           new Tile(origin.x() + cursor % 25 - 12, origin.y() + cursor / 25 - 12, origin.z());
       Page page = source.read(tile, offset, 8);
       if (!page.loaded()) {
+        sampleUnloaded = true;
         known = false;
         rejection = "unloaded_square";
       }

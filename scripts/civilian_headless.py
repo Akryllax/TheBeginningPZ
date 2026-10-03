@@ -34,7 +34,15 @@ def running(m):
     ).stdout.strip()
 
 
-def prepare(m, combat_probe=False, survival=False, planner=False, house=False, prefetch_depth=1):
+def prepare(
+    m,
+    combat_probe=False,
+    survival=False,
+    planner=False,
+    house=False,
+    prefetch_depth=1,
+    travel_only=False,
+):
     if running(m):
         raise RuntimeError("Headless test is already running; use civilian-headless status/stop")
     with socket.socket() as test:
@@ -95,6 +103,7 @@ def prepare(m, combat_probe=False, survival=False, planner=False, house=False, p
         f"headless.combat_probe={str(combat_probe).lower()}\n"
         f"headless.survival={str(survival).lower()}\n"
         f"headless.planner={str(planner).lower()}\n"
+        f"headless.travel_only={str(travel_only).lower()}\n"
         f"headless.house={str(house).lower()}\n"
         f"npc.prefetch.depth={prefetch_depth}\n"
         "bandits_update_file=/opt/upstream/BanditUpdate.lua\n",
@@ -136,9 +145,17 @@ def stop(m):
     scenario.write_private(target / "container.log", m.redact(logs.stdout + logs.stderr))
 
 
-def run(m, combat_probe=False, survival=False, planner=False, house=False, prefetch_depth=1):
+def run(
+    m,
+    combat_probe=False,
+    survival=False,
+    planner=False,
+    house=False,
+    prefetch_depth=1,
+    travel_only=False,
+):
     m.run([m.PYTHON, m.ROOT / "scripts/build_scenario_agent.py", "--test", "--test-layer", "unit"])
-    data, target = prepare(m, combat_probe, survival, planner, house, prefetch_depth)
+    data, target = prepare(m, combat_probe, survival, planner, house, prefetch_depth, travel_only)
     m.run([m.PODMAN, "rm", CONTAINER], capture=True, check=False)
     m.run(
         [
@@ -216,6 +233,8 @@ def dispatch(m, arguments):
             raise RuntimeError("prefetch depth 0..6 is only available for house/planner")
     elif len(arguments) > 1:
         raise RuntimeError("Use house/planner prefetch=0..6")
+    if action == "travel":
+        return run(m, planner=True, travel_only=True)
     if action not in {
         "run",
         "combat-probe",
@@ -226,7 +245,7 @@ def dispatch(m, arguments):
         "stop",
     }:
         raise RuntimeError(
-            "Usage: ./dayone civilian-headless [run|combat-probe|survival|planner|house|status|stop]"
+            "Usage: ./dayone civilian-headless [run|combat-probe|survival|planner|travel|house|status|stop]"
         )
     if action in {"run", "combat-probe", "survival", "planner", "house"}:
         run(

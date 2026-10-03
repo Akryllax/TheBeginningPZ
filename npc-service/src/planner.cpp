@@ -83,6 +83,11 @@ bool validate(const pb::ObservationBatch &b, std::string &reason) {
             if (e.goal().size() > 64 || e.action_id().size() > 160 || e.status().size() > 32 ||
                 e.interrupt_reason().size() > 128 || e.routine_phase() > 3 ||
                 e.buffered_edges() > 8 ||
+                (e.requested_locomotion() != pb::LOCOMOTION_UNSPECIFIED &&
+                 e.requested_locomotion() != pb::WALK_GAIT &&
+                 e.requested_locomotion() != pb::RUN) ||
+                (e.goal() == "civilian_travel" &&
+                 (!e.routine_enabled() || e.routine_phase() > 1)) ||
                 (e.routine_enabled() && (!e.has_activity() || !point_ok(e.activity()) ||
                                          !r.has_home() || !point_ok(r.home()))))
                 return fail("invalid_execution_context");
@@ -342,7 +347,10 @@ pb::Plan Planner::plan(const pb::ObservationBatch &batch, const pb::Resident &re
         std::ostringstream id;
         auto &action = *result.mutable_actions(i);
         if (action.kind() == pb::WALK)
-            action.set_locomotion(pb::WALK_GAIT);
+            action.set_locomotion(result.goal() == "civilian_travel" &&
+                                          resident.execution().requested_locomotion() == pb::RUN
+                                      ? pb::RUN
+                                      : pb::WALK_GAIT);
         else if (action.kind() == pb::FLEE)
             action.set_locomotion(pb::RUN);
         else

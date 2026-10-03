@@ -351,7 +351,12 @@ function Panel:prerender()
             else
                 card(
                     shortName(r.id) .. " | Goal: " .. tostring(r.goal),
-                    "Decision now: " .. r.state .. " | Planner: " .. tostring(r.source),
+                    "Decision now: "
+                        .. r.state
+                        .. " | "
+                        .. tostring(r.execution or "")
+                        .. " | Planner: "
+                        .. tostring(r.source),
                     color
                 )
                 if r.reason ~= "" then
@@ -371,7 +376,9 @@ function Panel:prerender()
                         end
                     end
                     local title = action.kind == "WALK"
-                            and ("Leg " .. legNumber(r, action.id, i) .. ": WALK")
+                            and ("Leg " .. legNumber(r, action.id, i) .. ": " .. tostring(
+                                action.locomotion or "WALK"
+                            ))
                         or action.kind
                     card(
                         status .. "  " .. title .. preparation,

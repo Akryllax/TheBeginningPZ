@@ -225,6 +225,7 @@ struct Rules::Impl {
         boolean(L, "threatened", r.threatened());
         if (r.has_execution() && r.execution().routine_enabled()) {
             boolean(L, "routine_enabled", true);
+            boolean(L, "travel_enabled", r.execution().goal() == "civilian_travel");
             number(L, "routine_phase", r.execution().routine_phase());
             boolean(L, "collect_item", r.execution().collect_item());
             point(L, "activity", r.execution().activity());

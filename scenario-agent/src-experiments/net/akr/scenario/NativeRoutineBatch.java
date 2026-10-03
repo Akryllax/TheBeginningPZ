@@ -12,6 +12,7 @@ import zombie.characters.IsoPlayer;
 final class NativeRoutineBatch {
   private final String epoch;
   private final Tile origin;
+  private final boolean travelOnly;
   private NativeCivilianActors actors;
   private CivilianPool<IsoPlayer> pool;
   private CivilianPool.Token token;
@@ -29,18 +30,32 @@ final class NativeRoutineBatch {
   private CivilianPool.Token[] strideTokens;
   private IsoPlayer[] strideBodies;
   private NativeStrideComparison stride;
+  private NativeResidentController[] strideControllers;
+  private int strideRound;
+  private final List<String> strideResults = new ArrayList<>();
   private int strideCandidate, strideChecked;
   private Tile strideOrigin;
+  // Use the same open street and five-tile separation as the watched comparison.
+  private static final Tile STRIDE_ORIGIN = new Tile(10589, 10064, 0);
 
   String strideResult() {
-    return stride == null
-        ? "not_run"
-        : "walk_seconds=" + stride.seconds[0] + " run_seconds=" + stride.seconds[1];
+    return strideResults.isEmpty() ? "not_run" : String.join("; ", strideResults);
   }
 
-  NativeRoutineBatch(String epoch, Tile origin) {
+  private String currentStrideResult() {
+    return (strideRound == 0 ? "worker" : "fallback")
+        + " walk_seconds="
+        + stride.seconds[0]
+        + " run_seconds="
+        + stride.seconds[1]
+        + " preparation_seconds="
+        + Arrays.toString(stride.preparationSeconds);
+  }
+
+  NativeRoutineBatch(String epoch, Tile origin, boolean travelOnly) {
     this.epoch = epoch;
     this.origin = origin;
+    this.travelOnly = travelOnly;
   }
 
   private void require(boolean ok, String reason) {
@@ -63,9 +78,22 @@ final class NativeRoutineBatch {
     return pool == null ? 0 : pool.occupied();
   }
 
+  /**
+   * Keep the comparison's native route and perception neighborhood loaded, without a fake client.
+   */
+  private void retainStrideNeighborhood() {
+    if (travelOnly || phase >= 8) {
+      zombie.network.ServerMap.instance.characterIn(
+          Math.floorDiv(STRIDE_ORIGIN.x(), 8), Math.floorDiv(STRIDE_ORIGIN.y(), 8), 5);
+      zombie.network.ServerMap.instance.characterIn(
+          Math.floorDiv(STRIDE_ORIGIN.x(), 8), Math.floorDiv(STRIDE_ORIGIN.y() + 40, 8), 5);
+    }
+  }
+
   boolean tick(long now) throws Exception {
     zombie.network.ServerMap.instance.characterIn(
         Math.floorDiv(origin.x(), 8), Math.floorDiv(origin.y() + 40, 8), 5);
+    retainStrideNeighborhood();
     if (started == 0) started = now;
     if (now - started > 300_000_000_000L)
       throw new IllegalStateException(
@@ -87,6 +115,25 @@ final class NativeRoutineBatch {
               + ResidentPlannerBridge.diagnostic
               + " trace="
               + (controller == null ? "" : controller.wireTrace()));
+      if (strideControllers != null)
+        for (int i = 0; i < strideControllers.length; i++) {
+          var c = strideControllers[i];
+          System.out.println(
+              "[NativeStrideProgress] actor="
+                  + i
+                  + " state="
+                  + c.state()
+                  + " xy="
+                  + c.actualPosition()
+                  + " edges="
+                  + c.completedEdges()
+                  + " gait="
+                  + c.gait()
+                  + " reason="
+                  + c.interruptReason()
+                  + " perception="
+                  + c.perceptionDiagnostic());
+        }
     }
     long began = System.nanoTime();
     try {
@@ -99,6 +146,10 @@ final class NativeRoutineBatch {
         case 0 -> {
           if (actors.constructed < 4) {
             actors.prewarmOne(origin.x(), origin.y(), origin.z());
+            return false;
+          }
+          if (travelOnly) {
+            phase = 11;
             return false;
           }
           String id = "routine-" + round;
@@ -262,11 +313,13 @@ final class NativeRoutineBatch {
                 strideCandidate == 0
                     ? 0
                     : ((strideCandidate + 1) / 2) * (strideCandidate % 2 == 0 ? -2 : 2);
-            strideOrigin = new Tile(origin.x() + offset, origin.y(), 0);
+            strideOrigin = new Tile(STRIDE_ORIGIN.x() + offset, STRIDE_ORIGIN.y(), 0);
             int lane = strideChecked / 50, edge = strideChecked % 50;
-            var from = new Tile(strideOrigin.x() + lane * 3, strideOrigin.y() + edge, 0);
+            var from = new Tile(strideOrigin.x() + lane * 5, strideOrigin.y() + edge, 0);
             var to = new Tile(from.x(), from.y() + 1, 0);
             var geometry = NativeCivilianGeometry.classify(body, from, to);
+            // Loading the new street is asynchronous; missing squares are not rejected lanes.
+            if ("unloaded".equals(geometry.reason())) return false;
             if (!geometry.permitted() || geometry.action() != Action.WALK) {
               strideCandidate++;
               strideChecked = 0;
@@ -276,14 +329,14 @@ final class NativeRoutineBatch {
             strideTokens = new CivilianPool.Token[2];
             strideBodies = new IsoPlayer[2];
             for (int i = 0; i < 2; i++) {
-              String id = "stride-" + i;
+              String id = "stride-" + strideRound + "-" + i;
               actors.profile(
                   id,
                   new NativeCivilianActors.Profile(
                       id,
                       "Generic01",
                       false,
-                      strideOrigin.x() + i * 3 + .5f,
+                      strideOrigin.x() + i * 5 + .5f,
                       strideOrigin.y() + .5f,
                       0));
               strideTokens[i] = pool.reserve(id, 1, true, null);
@@ -297,12 +350,33 @@ final class NativeRoutineBatch {
             strideBodies[i] = pool.body(strideTokens[i]);
             if (strideBodies[i] == null) return false;
           }
-          stride = new NativeStrideComparison(pool, actors, strideTokens, strideBodies);
+          strideControllers = new NativeResidentController[2];
+          for (int i = 0; i < 2; i++) {
+            var destination = new Tile(strideOrigin.x() + i * 5, strideOrigin.y() + 50, 0);
+            strideControllers[i] =
+                new NativeResidentController(pool, actors, strideTokens[i], destination);
+            strideControllers[i].assignTravel(destination, i == 0 ? "WALK" : "RUN");
+            if (strideRound == 1) {
+              // Commit the ordinary fallback before the healthy worker can propose.
+              strideControllers[i].useLocalPlan();
+            }
+          }
+          assignments += 2;
+          stride = new NativeStrideComparison(strideControllers, strideBodies);
           phase = 9;
         }
         case 9 -> {
+          for (var c : strideControllers) c.tick(now, true);
           if (!stride.tick(now)) return false;
-          System.out.println("[NativeStride] " + strideResult());
+          for (var c : strideControllers) {
+            require(
+                (strideRound == 0 ? "worker" : "fallback").equals(c.planSource()),
+                "stride_wrong_plan_source");
+            c.dispose();
+          }
+          if (strideRound == 0) workerPlans += 2;
+          strideResults.add(currentStrideResult());
+          System.out.println("[NativeStride] round=" + strideRound + " " + currentStrideResult());
           for (var t : strideTokens) require(pool.retire(t), "stride_retire");
           phase = 10;
         }
@@ -315,6 +389,12 @@ final class NativeRoutineBatch {
           }
           if (pool.occupied() == 0) {
             require(actors.parkedCount() == 4 && actors.constructed == 4, "stride_pool_leak");
+            if (ResidentPlannerBridge.outcomes.size() != 0) return false;
+            if (strideRound++ == 0) {
+              strideChecked = strideCandidate = 0;
+              phase = 11;
+              return false;
+            }
             return true;
           }
         }

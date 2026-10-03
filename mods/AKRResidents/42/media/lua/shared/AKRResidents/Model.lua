@@ -159,6 +159,31 @@ function M.tick(r, now, observation)
         return out
     end
     r.nextDecision = now + 0.2
+    if
+        not o.known
+        and r.planEnabled
+        and o.goalReached == true
+        and r.state == "WALK"
+        and r.moving
+        and o.arrivedRevision == r.followRevision
+    then
+        -- Confirm an already completed physical effect without authorizing a new action.
+        r.moving = false
+        if r.planEnabled then
+            local action = G.current(r)
+            if action then
+                G.complete(r, action.id)
+            end
+        end
+        r.state = "IDLE"
+        r.deadline = now
+        if r.planEnabled and G.finished(r) then
+            return out
+        end
+    end
+    if not o.known and r.planEnabled and G.finished(r) and r.state == "IDLE" then
+        return out
+    end
     if not o.known then
         -- Keep only already committed, locally collision-checked movement during a
         -- bounded rolling perception sweep. Unknown never authorizes a new action.
@@ -218,7 +243,9 @@ function M.tick(r, now, observation)
             emit(r, out, "follow", {
                 route = P.copy(reply.route),
                 mode = r.state,
-                gait = r.state == "FLEE" and "RUN" or "WALK",
+                gait = r.state == "FLEE" and "RUN"
+                    or (r.planEnabled and G.current(r) and G.current(r).locomotion)
+                    or "WALK",
             })
         elseif r.moving and o.routeSafe == true then
             r.nextRepath = now + 0.5
@@ -340,7 +367,7 @@ function M.tick(r, now, observation)
         G.resume(r)
         local a = G.current(r)
         if not a then
-            if G.ensure(r).phase >= 3 then
+            if G.finished(r) then
                 return out
             end
             r.planRequestedAt = r.planRequestedAt or now
@@ -427,6 +454,14 @@ function M.bind(state, id, seed, position, anchors, generation)
     r.generation = generation
     r.planEnabled = true
     G.ensure(r)
+    return r
+end
+function M.fallbackPlan(r)
+    G.fallback(r)
+    return r
+end
+function M.assignTravel(r, target, gait)
+    G.assignTravel(r, target, gait)
     return r
 end
 function M.acceptPlan(r, p)

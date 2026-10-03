@@ -6,6 +6,28 @@ updated: 2026-09-30
 
 # Implementation ledger
 
+## Plan-driven WALK/RUN comparison (2026-10-03)
+
+Refactored both watched and headless STRIDE_COMPARE callers to real resident goals,
+worker proposals/fallback and the same native controller/path execution as house routines.
+Added one-milestone travel with explicit gait and additive execution tag 12. Fixed missed
+calm-sweep handoff and completion receipt handling during unknown perception, with bounded
+expiry/position/unloaded/threat checks and exactly-once/stale-receipt tests.
+
+Final native `20261003-201441-6a0d3b` passed worker and fallback rounds: two actual worker
+plans, four assignments, four original bodies parked, zero occupied and acknowledged
+receipts. WALK/RUN 23.098/11.900 s and 22.901/12.102 s. House `20261003-201037-8a09b8`
+passed six routines, one blocked-exit and independent four-resident coverage with exact
+cleanup. Offline `20261003-201303-27d54fd4` passed 336 Python/Lua tests, Java/hooks,
+C++ and real IPC tests. Comparison total p95/p99 2.8/6.0 ms exceeds release targets;
+no performance/crowd qualification. House promotion hits were zero in this timing run.
+
+Retain failed native worlds `194818-889714`, `195542-0eba41`, `200233-f99adb` with their
+owned resources and offline quarantine receipts. Street setup `200622-fa6f9d` failed
+before assignments (four parked/zero occupied). Follow-up preflight waits for unloaded
+squares. Current State records exact epochs/hashes and the original failures.
+Watched presentation, real worker outage and two-client agreement remain pending.
+
 ## Isolated 42.21 compatibility assessment (2026-09-30)
 
 Downloaded and verified client build 25485521 and server build 25485538, both reporting

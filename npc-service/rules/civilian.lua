@@ -62,6 +62,14 @@ return function(c)
             animation = animation or "",
         }
     end
+    if c.travel_enabled then
+        d.initial = c.routine_phase == 0 and 0 or 1
+        d.goal = "civilian_travel"
+        d.goal_mask, d.goal_value = 1, 1
+        d.reason = "committed_travel"
+        add("reach_destination", "WALK", c.activity, 1, 0, 1, 0, 1, 0, "", "Walk")
+        return d
+    end
     if c.routine_enabled then
         -- Three durable milestones, not a fresh location goal on each observation.
         local VISITED, WAITED, HOME = 1, 2, 4

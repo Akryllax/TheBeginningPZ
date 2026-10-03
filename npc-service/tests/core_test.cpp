@@ -136,6 +136,36 @@ int main(int argc, char **argv) {
             e->set_routine_phase(4);
             require(!validate(routine, reason), "invalid routine milestone rejected");
         }
+        {
+            auto travel = fixture();
+            auto *r = travel.mutable_residents(0);
+            auto *e = r->mutable_execution();
+            e->set_routine_enabled(true);
+            e->set_goal("civilian_travel");
+            *e->mutable_activity() = at(100, 150);
+            e->set_status("needs_plan");
+            for (auto gait : {npc::pb::LOCOMOTION_UNSPECIFIED, npc::pb::WALK_GAIT, npc::pb::RUN}) {
+                e->set_requested_locomotion(gait);
+                require(validate(travel, reason), "travel observation validates");
+                auto p = planner.plan(travel, *r);
+                require(p.goal() == "civilian_travel" && p.actions_size() == 1,
+                        "one travel action");
+                require(p.actions(0).kind() == npc::pb::WALK && p.actions(0).target().y() == 150,
+                        "travel destination preserved");
+                require(p.actions(0).locomotion() ==
+                            (gait == npc::pb::RUN ? npc::pb::RUN : npc::pb::WALK_GAIT),
+                        "travel requested gait preserved");
+            }
+            e->set_status("completed");
+            e->set_routine_phase(1);
+            require(planner.plan(travel, *r).actions_size() == 0,
+                    "travel completion cannot restart");
+            e->set_requested_locomotion(npc::pb::IDLE);
+            require(!validate(travel, reason), "stationary travel gait rejected");
+            e->set_requested_locomotion(npc::pb::RUN);
+            e->set_routine_phase(2);
+            require(!validate(travel, reason), "invalid travel milestone rejected");
+        }
         auto plan = planner.plan(b, b.residents(0));
         has(plan, npc::pb::WALK);
         has(plan, npc::pb::WORK);

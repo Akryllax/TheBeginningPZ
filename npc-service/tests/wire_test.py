@@ -260,6 +260,26 @@ def run(binary):
                 answer = receive(sock)
                 assert [a.kind for a in answer.plans.plans[0].actions] == [pb.WAIT, pb.WALK]
             time.sleep(0.03)
+            with connect(path, "travel-epoch") as sock:
+                trip = observation(count=2, epoch="travel-epoch")
+                for index, gait in enumerate((pb.WALK_GAIT, pb.RUN)):
+                    resident = trip.observations.residents[index]
+                    execution = resident.execution
+                    execution.routine_enabled = True
+                    execution.goal, execution.status = "civilian_travel", "needs_plan"
+                    execution.activity.CopyFrom(resident.position)
+                    execution.activity.y += 50
+                    execution.requested_locomotion = gait
+                sock.sendall(packed(trip))
+                answer = receive(sock)
+                by_id = {p.resident_id: p for p in answer.plans.plans}
+                for resident in trip.observations.residents[:2]:
+                    plan = by_id[resident.id]
+                    assert plan.goal == "civilian_travel" and len(plan.actions) == 1
+                    assert plan.actions[0].kind == pb.WALK
+                    assert plan.actions[0].locomotion == resident.execution.requested_locomotion
+                    assert plan.actions[0].target == resident.execution.activity
+            time.sleep(0.03)
             with connect(path, "navigation-epoch") as sock:
                 trip = observation(epoch="navigation-epoch")
                 b = trip.observations
