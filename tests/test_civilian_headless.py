@@ -99,3 +99,25 @@ def test_receipt_cannot_target_a_different_container(tmp_path):
     )
     with pytest.raises(RuntimeError, match="Invalid headless receipt"):
         headless.receipt(SimpleNamespace(ROOT=tmp_path))
+
+
+@pytest.mark.parametrize("depth", [0, 1, 3, 6])
+def test_depth_dispatch_is_explicit_and_bounded(monkeypatch, depth):
+    calls = []
+    monkeypatch.setattr(headless, "run", lambda *args: calls.append(args))
+    headless.dispatch(None, ["house", f"prefetch={depth}"])
+    assert calls == [(None, False, False, True, True, depth)]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["house", "prefetch=-1"],
+        ["house", "prefetch=7"],
+        ["house", "prefetch=no"],
+        ["stop", "prefetch=3"],
+    ],
+)
+def test_depth_dispatch_rejects_invalid_or_nonfixture_options(args):
+    with pytest.raises(RuntimeError):
+        headless.dispatch(None, args)

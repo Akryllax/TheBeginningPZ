@@ -15,18 +15,21 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
   private final CivilianPool.Token token;
   private final IsoPlayer body;
   private final NativeCivilianActors actors;
+  private final NativeCivilianAvoidance avoidance;
   private CivilianTraversal.ActionKey active;
   private Step from, to;
   private long lastFrame;
   private double remaining, speed = 1.45;
   private boolean doorOpened, cautious;
   private double predictionDistance;
+  private boolean avoidanceLimited;
 
   public NativeCivilianTraversal(
       CivilianPool.Token token, IsoPlayer body, NativeCivilianActors actors) {
     this.token = token;
     this.body = body;
     this.actors = actors;
+    avoidance = new NativeCivilianAvoidance(body);
   }
 
   public void speed(double value) {
@@ -36,6 +39,7 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
   }
 
   public void frame() {
+    avoidanceLimited = false;
     actors.beginMovementFrame(body);
     actors.locomotionTick(body);
     long now = System.nanoTime();
@@ -50,7 +54,7 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
   public void forecast(Result route, int next, Result continuation, boolean stopping) {
     predictionDistance = 0;
     cautious = active != null && to.action() == Action.DOOR;
-    if (active == null) return;
+    if (active == null || avoidanceLimited) return;
     double dx = to.at().x() + .5 - body.getX(),
         dy = to.at().y() + .5 - body.getY(),
         length = Math.hypot(dx, dy);
@@ -94,6 +98,7 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
   }
 
   public void pause() {
+    avoidance.release();
     lastFrame = System.nanoTime();
     remaining = 0;
     actors.stop(body);
@@ -125,6 +130,8 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
     active = key;
     this.from = from;
     this.to = to;
+    avoidance.segment(
+        from.at().x() + .5f, from.at().y() + .5f, to.at().x() + .5f, to.at().y() + .5f);
     doorOpened = to.action() != Action.DOOR;
   }
 
@@ -142,6 +149,7 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
     if (Math.floor(body.getZ()) != to.at().z()) return CivilianTraversal.Outcome.BLOCKED;
     float tx = to.at().x() + .5f, ty = to.at().y() + .5f;
     if (Math.hypot(body.getX() - tx, body.getY() - ty) < .01) {
+      avoidance.release();
       active = null;
       return CivilianTraversal.Outcome.COMPLETE;
     }
@@ -155,19 +163,42 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
     double distance = Math.hypot(body.getX() - tx, body.getY() - ty),
         dt = Math.min(remaining, distance / Math.max(.001, effective));
     remaining = Math.max(0, remaining - dt);
-    if (!actors.walk(token, body, tx, ty, effective, dt)) return CivilianTraversal.Outcome.BLOCKED;
+    var target = avoidance.choose(tx, ty, effective, dt, to.action() == Action.WALK);
+    if (target.detour() || target.waiting() || !avoidance.predictionClear(tx, ty, effective)) {
+      predictionDistance = 0;
+      cautious = true;
+      avoidanceLimited = true;
+    }
+    if (target.waiting()) {
+      actors.stop(body);
+      return target.blocked()
+          ? CivilianTraversal.Outcome.BLOCKED
+          : CivilianTraversal.Outcome.WORKING;
+    }
+    if (!actors.walk(token, body, target.x(), target.y(), effective, dt))
+      return CivilianTraversal.Outcome.BLOCKED;
     if (Math.hypot(body.getX() - tx, body.getY() - ty) < .01) {
+      avoidance.release();
       active = null;
       return CivilianTraversal.Outcome.COMPLETE;
     }
     return CivilianTraversal.Outcome.WORKING;
   }
 
+  java.util.Set<net.akr.scenario.npc.core.CivilianNavigation.Tile> blockedTiles() {
+    return avoidance.blockedTiles();
+  }
+
   public void stop(CivilianTraversal.ActionKey key) {
     GameHooks.ownThread();
     if (active != null && !key.equals(active)) throw new IllegalArgumentException("stale_action");
+    avoidance.release();
     actors.stop(body);
     active = null;
+  }
+
+  String avoidanceReason() {
+    return avoidance.reason;
   }
 
   public static Map<Action, String> qualification() {

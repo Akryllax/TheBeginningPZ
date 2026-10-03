@@ -66,6 +66,7 @@ final class HeadlessCivilianHarness {
   private long started, phaseAt, tick;
   private int phase, round, cancelStage;
   private boolean finished;
+  private long failureCleanupAt;
   private String failure = "";
   private int itemId, bagId, nestedId, worn;
   private long pathNanos;
@@ -108,6 +109,14 @@ final class HeadlessCivilianHarness {
     if (finished) return;
     long begin = System.nanoTime();
     try {
+      if (failureCleanupAt != 0) {
+        if (house.abort(begin)) finish();
+        else if (begin - failureCleanupAt > 10_000_000_000L) {
+          failure += ";cleanup_timeout_resources_retained";
+          finish();
+        }
+        return;
+      }
       if (!GameServer.server
           || !world.equals(GameServer.serverName)
           || IsoWorld.instance == null
@@ -121,9 +130,10 @@ final class HeadlessCivilianHarness {
       }
       if (!GameServer.Players.isEmpty()) throw new IllegalStateException("real_player_connected");
       if (begin - started
-          > (survivalEnabled || plannerEnabled ? 600_000_000_000L : 240_000_000_000L))
-        throw new IllegalStateException("batch_timeout_phase_" + phase);
-      if (!plannerEnabled && phase != 23 && begin - phaseAt > 60_000_000_000L)
+          > (survivalEnabled || plannerEnabled || houseEnabled
+              ? 600_000_000_000L
+              : 240_000_000_000L)) throw new IllegalStateException("batch_timeout_phase_" + phase);
+      if (!plannerEnabled && !houseEnabled && phase != 23 && begin - phaseAt > 60_000_000_000L)
         throw new IllegalStateException("phase_timeout_" + phase);
       // Native ServerMap loading interest without a fake network player or account.
       // The integer overload accepts B42 chunk coordinates (8 tiles), not world tiles.
@@ -831,9 +841,17 @@ final class HeadlessCivilianHarness {
         default -> throw new IllegalStateException("phase");
       }
     } catch (Throwable error) {
-      failure = error.getClass().getSimpleName() + ":" + Objects.toString(error.getMessage(), "");
+      String diagnostic =
+          error.getClass().getSimpleName() + ":" + Objects.toString(error.getMessage(), "");
       error.printStackTrace();
-      finish();
+      if (failureCleanupAt != 0) {
+        failure += ";cleanup_failed_resources_retained:" + diagnostic;
+        finish();
+      } else {
+        failure = diagnostic;
+        if (house != null) failureCleanupAt = begin;
+        else finish();
+      }
     } finally {
       timing.add(System.nanoTime() - begin);
     }

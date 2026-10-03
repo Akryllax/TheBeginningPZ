@@ -105,6 +105,8 @@ public final class ScenarioAgent {
       registryHash = p.getProperty("registry_hash", "");
       startTransport();
     }
+    NativeRoutinePaths.settings = net.akr.scenario.npc.core.CivilianNavigationSettings.read(p);
+    System.out.println("[AKRScenario] NPC prefetch " + NativeRoutinePaths.settings);
     ProbeControl.Config probeConfig = ProbeControl.Config.read(p, world, server);
     if (Boolean.parseBoolean(p.getProperty("runtime.enabled", "false"))) {
       if (!server || probeConfig != null || !world.startsWith("AKR_DayOne_Test_"))

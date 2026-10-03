@@ -39,6 +39,8 @@ public final class NativeResidentController {
   private Result path, reply;
   private Key routeKey, searchKey;
   private long revision, mapRevision = 1, nextDecision;
+  private Set<Tile> localBlockers = Set.of();
+  private long localBlockersUntil;
   private boolean assessed, reachable, blocked, captureUnknown;
   private List<Tile> planningThreats = List.of();
   private Tile planningOrigin, planningGoal;
@@ -53,6 +55,29 @@ public final class NativeResidentController {
   private long pathRequestedAt;
   private boolean nativeRoutineRouting, nativeRoutePending;
   private long pathProgress;
+  private final net.akr.scenario.npc.core.CivilianRoutePreparation prepared =
+      new net.akr.scenario.npc.core.CivilianRoutePreparation(NativeRoutinePaths.settings);
+  private net.akr.scenario.npc.core.CivilianRoutePreparation.Leg preparing;
+  private Key preparationKey;
+  private long preparationSequence;
+
+  private record Rejection(
+      long at, String reason, List<net.akr.scenario.npc.core.CivilianPathRequests.Point> points) {}
+
+  private final ArrayDeque<Rejection> rejections = new ArrayDeque<>();
+
+  private void rejectedRoute(
+      String reason, List<net.akr.scenario.npc.core.CivilianPathRequests.Point> points) {
+    rejections.addLast(
+        new Rejection(
+            System.nanoTime(),
+            reason.substring(0, Math.min(320, reason.length())),
+            List.copyOf(points.subList(0, Math.min(32, points.size())))));
+    while (rejections.size() > 2) rejections.removeFirst();
+  }
+
+  private net.akr.scenario.npc.core.CivilianPerception.Observation pendingKnown;
+  public int preparationHits, preparationDiscards;
   private int nativeRoutes, rejectedNativeRoutes, groundAlternatives;
   private final Set<Action> pendingTraversal = EnumSet.noneOf(Action.class);
   private final ProbeTiming nativeQueue = new ProbeTiming();
@@ -67,7 +92,13 @@ public final class NativeResidentController {
         + " pending_actions="
         + pendingTraversal
         + " queue_p95_ms="
-        + nativeQueue.percentile(.95);
+        + nativeQueue.percentile(.95)
+        + " prefetch_depth="
+        + NativeRoutinePaths.settings.depth()
+        + " preparation_hits="
+        + preparationHits
+        + " preparation_discards="
+        + preparationDiscards;
   }
 
   private NativeItemCollection collection;
@@ -94,6 +125,93 @@ public final class NativeResidentController {
   private boolean wasReacting;
   public int pauses, resumes, routeReplacements;
   private Result committed;
+
+  /** Detached bounded diagnostic data, generated only for an authorized subscriber. */
+  KahluaTable debugSnapshot(boolean detailed) {
+    var row = table();
+    row.rawset("actor", (double) token.slot());
+    row.rawset("generation", (double) token.generation());
+    row.rawset("id", token.resident());
+    row.rawset("state", state());
+    row.rawset("goal", goal());
+    row.rawset("action", actionId());
+    row.rawset("revision", (double) revision);
+    row.rawset("geometry", (double) mapRevision);
+    var logicalPlan = goalPlan();
+    row.rawset("planRevision", logicalPlan == null ? 0d : logicalPlan.rawget("revision"));
+    row.rawset("buffered", (double) bufferedSteps());
+    row.rawset("completed", (double) executedEdges);
+    row.rawset(
+        "reason",
+        movementPort != null && !movementPort.avoidanceReason().isEmpty()
+            ? movementPort.avoidanceReason()
+            : lastInterrupt);
+    row.rawset("depth", (double) NativeRoutinePaths.settings.depth());
+    row.rawset("hits", (double) preparationHits);
+    row.rawset("discards", (double) preparationDiscards);
+    var future = table();
+    int fi = 0, geometryBudget = 128;
+    for (var e : prepared.entries()) {
+      var leg = table();
+      leg.rawset("action", e.leg().action());
+      leg.rawset("status", e.status());
+      leg.rawset("index", (double) ++fi);
+      leg.rawset(
+          "target", point(e.leg().goal().x() + .5, e.leg().goal().y() + .5, e.leg().goal().z()));
+      int shown = Math.min(geometryBudget, Math.min(64, e.route().size()));
+      if (detailed) leg.rawset("route", debugRoute(e.route(), shown));
+      geometryBudget -= shown;
+      leg.rawset("truncated", e.route().size() > shown);
+      future.rawset((double) fi, leg);
+    }
+    row.rawset("future", future);
+    if (detailed) {
+      row.rawset(
+          "route",
+          traversal == null ? table() : debugRoute(traversal.acceptedRoute().route(), 128));
+      row.rawset("edge", traversal == null ? 0d : (double) traversal.view().step());
+      var g = goalPlan();
+      if (g != null && g.rawget("actions") instanceof KahluaTable actions) {
+        var copy = table();
+        for (int j = 1; j <= 6; j++) {
+          if (!(actions.rawget((double) j) instanceof KahluaTable a)) break;
+          var ca = table();
+          ca.rawset("id", a.rawget("id"));
+          ca.rawset("kind", a.rawget("kind"));
+          copy.rawset((double) j, ca);
+        }
+        row.rawset("actions", copy);
+        row.rawset("cursor", g.rawget("cursor"));
+      }
+      row.rawset("source", planSource());
+      var rejected = table();
+      int ri = 0;
+      for (var r : rejections)
+        if (System.nanoTime() - r.at() <= 5_000_000_000L) {
+          var j = table();
+          j.rawset("reason", r.reason());
+          var points = table();
+          int pi = 0;
+          for (var p : r.points()) points.rawset((double) ++pi, point(p.x(), p.y(), p.z()));
+          j.rawset("route", points);
+          rejected.rawset((double) ++ri, j);
+        }
+      row.rawset("rejections", rejected);
+    }
+    return row;
+  }
+
+  private KahluaTable debugRoute(List<Step> steps, int limit) {
+    var out = table();
+    int i = 0;
+    for (var s : steps) {
+      if (i >= limit) break;
+      var p = point(s.at().x() + .5, s.at().y() + .5, s.at().z());
+      p.rawset("kind", s.action().name());
+      out.rawset((double) ++i, p);
+    }
+    return out;
+  }
 
   public List<String> trace() {
     return List.copyOf(transitions);
@@ -408,6 +526,7 @@ public final class NativeResidentController {
 
   /** Invalidate captured geometry after a door, wall or traversal state changes. */
   public void geometryChanged() {
+    discardPreparation();
     NativeRoutinePaths.cancel(token);
     nativeRoutePending = false;
     mapRevision++;
@@ -435,6 +554,7 @@ public final class NativeResidentController {
 
   /** Request a bounded movement stop without discarding the retained resident goal. */
   public void stop() {
+    discardPreparation();
     if (traversal != null) traversal.cancel();
     clearCandidate();
     committed = null;
@@ -525,6 +645,7 @@ public final class NativeResidentController {
         throw new IllegalStateException(combat.action.reason(), combat.action.failure());
       combatWork.add(System.nanoTime() - component);
       component = System.nanoTime();
+      if (reacting || !online || !Set.of("IDLE", "WALK").contains(state())) discardPreparation();
       advancePath(now);
       if (fixtureMovementHold && traversal != null) traversal.pause();
       if (traversal != null && !combat.action.busy() && !reacting && !fixtureMovementHold) {
@@ -545,14 +666,31 @@ public final class NativeResidentController {
         if (traversal.view().phase() == CivilianTraversal.Phase.BLOCKED) {
           blocked = true;
           assessed = reachable = false;
+          if (movementPort.avoidanceReason().startsWith("yield_body:")) {
+            localBlockers = movementPort.blockedTiles();
+            localBlockersUntil = now + 3_000_000_000L;
+            discardPreparation();
+          }
         }
       }
       navigationWork.add(System.nanoTime() - component);
       component = System.nanoTime();
       var observed = perception.sample(tile(), 32, now);
+      if (!observed.threats().isEmpty()) {
+        pendingKnown = null;
+        discardPreparation();
+      } else if (observed.known()) pendingKnown = observed;
+
       perceptionWork.add(System.nanoTime() - component);
       if (now < nextDecision) return;
       nextDecision = now + 200_000_000L;
+      if (!observed.known()
+          && pendingKnown != null
+          && now - pendingKnown.sampledAt() <= 200_000_000L
+          && !perception.diagnostic(now).contains("unloaded_square")) observed = pendingKnown;
+      pendingKnown = null;
+      if (observed.known() && observed.threats().isEmpty() && !reacting && online) prepareTick(now);
+
       decisions++;
       component = System.nanoTime();
       var o = table();
@@ -574,6 +712,7 @@ public final class NativeResidentController {
           "routeRefresh",
           safe
               && !traversal.hasReplacement()
+              && !traversal.hasRetainedTail()
               && traversal.buffered() <= CivilianTraversal.REFILL
               && (planningGoal == null
                   || !traversal.route().route().getLast().at().equals(planningGoal)));
@@ -689,6 +828,7 @@ public final class NativeResidentController {
       if ("DEFER_TO_BOUNDARY".equals(intent.rawget("cancellation"))
           && traversal != null
           && routeSafe(now)) {
+        discardPreparation();
         clearCandidate();
         traversal.cancel(CivilianTraversal.Cancellation.DEFER_TO_BOUNDARY);
       } else stop();
@@ -698,7 +838,6 @@ public final class NativeResidentController {
       if (stationaryDefenseFixture)
         return; // Explicit watched fixture: defense/contact only, not autonomous escape
       // qualification.
-      pathRequests++;
       pathRequestedAt = now;
       assessed = reachable = false;
       planningOrigin = tile();
@@ -725,7 +864,35 @@ public final class NativeResidentController {
       }
       searchKey = new Key(token, revision, mapRevision);
       pathProgress = 0;
-      if (nativeRoutineRouting && planningGoal != null) {
+      if (nativeRoutineRouting && planningGoal != null && now >= localBlockersUntil) {
+        var g = goalPlan();
+        var cached =
+            g == null
+                ? List.<Step>of()
+                : prepared.take(
+                    token,
+                    ((Number) g.rawget("revision")).longValue(),
+                    actionId(),
+                    planningOrigin,
+                    mapRevision);
+        if (!cached.isEmpty()) {
+          if (preparationKey != null) NativeRoutinePaths.cancel(token);
+          preparing = null;
+          preparationKey = null;
+          preparationHits++;
+          reply = path = new Result(searchKey, Status.FOUND, cached, 0, 0);
+          nativeRoutePending = false;
+          capture = null;
+          escape = null;
+          roam = null;
+          return;
+        }
+        if (preparationKey != null) {
+          NativeRoutinePaths.cancel(token);
+          preparing = null;
+          preparationKey = null;
+        }
+        pathRequests++;
         capture = null;
         escape = null;
         roam = null;
@@ -736,11 +903,17 @@ public final class NativeResidentController {
           reply = path = new Result(searchKey, Status.BUDGET_EXHAUSTED, List.of(), 0, 0);
         return;
       }
+      pathRequests++;
       captureRadius =
           planningGoal == null
               ? 3
               : Math.min(8, Math.max(1, (int) Math.ceil(planningOrigin.distance(planningGoal))));
-      capture = new CivilianGraphCapture(geometry, planningOrigin, captureRadius);
+      CivilianGraphCapture.Source source =
+          now < localBlockersUntil
+              ? new net.akr.scenario.npc.core.CivilianObstacleSource(
+                  geometry, localBlockers, planningOrigin)
+              : geometry;
+      capture = new CivilianGraphCapture(source, planningOrigin, captureRadius);
       escape = null;
       roam = null;
       return;
@@ -777,11 +950,7 @@ public final class NativeResidentController {
               >= .01) joined.add(new Step(joined.getFirst().at(), Action.WALK));
       committed =
           new Result(
-              path.key(),
-              path.status(),
-              List.copyOf(joined.subList(0, Math.min(joined.size(), CivilianTraversal.WINDOW + 1))),
-              path.expansions(),
-              path.cost());
+              path.key(), path.status(), List.copyOf(joined), path.expansions(), path.cost());
       movementPort = new NativeCivilianTraversal(token, body, actors);
       movementPort.speed(
           "RUN".equals(intent.rawget("gait")) || state().equals("FLEE") ? 2.6 : 1.45);
@@ -818,6 +987,91 @@ public final class NativeResidentController {
         ((Number) p.rawget("z")).intValue());
   }
 
+  private void discardPreparation() {
+    if (!prepared.entries().isEmpty()) preparationDiscards++;
+    prepared.clear();
+    if (preparationKey != null && NativeRoutinePaths.current(preparationKey))
+      NativeRoutinePaths.cancel(token);
+    preparing = null;
+    preparationKey = null;
+  }
+
+  /** Fill an ordered future suffix; never mutate the durable action cursor or effects. */
+  private void prepareTick(long now) {
+    if (!nativeRoutineRouting
+        || nativeRoutePending
+        || now < localBlockersUntil
+        || capture != null
+        || roam != null
+        || NativeRoutinePaths.settings.depth() == 0) return;
+    var g = goalPlan();
+    if (g == null
+        || !"active".equals(g.rawget("status"))
+        || !(g.rawget("actions") instanceof KahluaTable actions)) return;
+    int cursor = ((Number) g.rawget("cursor")).intValue();
+    long plan = ((Number) g.rawget("revision")).longValue();
+    var expected = new ArrayList<net.akr.scenario.npc.core.CivilianRoutePreparation.Leg>();
+    Tile origin = tile();
+    String predecessor = "";
+    for (int i = cursor; i <= 6; i++) {
+      if (!(actions.rawget((double) i) instanceof KahluaTable a)) break;
+      String id = Objects.toString(a.rawget("id"), "");
+      if ("WALK".equals(a.rawget("kind")) && a.rawget("target") instanceof KahluaTable t) {
+        Tile goal = readPoint(t);
+        if (i == cursor) {
+          for (var e : prepared.entries())
+            if (e.leg().plan() == plan && e.leg().action().equals(id)) expected.add(e.leg());
+        }
+        if (i != cursor)
+          expected.add(
+              new net.akr.scenario.npc.core.CivilianRoutePreparation.Leg(
+                  token, plan, id, predecessor, origin, goal, mapRevision));
+        origin = goal;
+      }
+      predecessor = id;
+    }
+    prepared.expect(expected);
+    if (preparationKey != null) {
+      if (!NativeRoutinePaths.current(preparationKey)
+          || prepared.entries().stream().noneMatch(e -> e.leg().equals(preparing))) {
+        if (NativeRoutinePaths.current(preparationKey)) NativeRoutinePaths.cancel(token);
+        preparing = null;
+        preparationKey = null;
+      } else {
+        var result = NativeRoutinePaths.poll(token, now);
+        if (result == null) return;
+        var leg = preparing;
+        preparing = null;
+        preparationKey = null;
+        if (result.status() == Status.FOUND) {
+          var checked = NativeCivilianGeometry.inspect(body, result.points());
+          if (checked.reason().isEmpty()
+              && checked.steps().stream()
+                  .allMatch(s -> NativeCivilianGeometry.executableActions().contains(s.action()))) {
+            if (!prepared.ready(leg, checked.steps())) prepared.reject(leg, "budget");
+          } else {
+            rejectedRoute(
+                checked.reason().isEmpty() ? "unsupported_traversal" : checked.reason(),
+                result.points());
+            prepared.reject(leg, "rejected");
+          }
+        } else {
+          rejectedRoute(result.reason(), result.points());
+          prepared.reject(leg, "rejected");
+        }
+      }
+    }
+    var next = prepared.next();
+    if (next == null || next.action().equals(actionId())) return;
+    // Negative request revisions are internal speculation IDs, never committed intents.
+    Key key = new Key(token, --preparationSequence, mapRevision);
+    if (NativeRoutinePaths.submit(key, body, next.origin(), next.goal(), now, true)) {
+      prepared.pending(next);
+      preparing = next;
+      preparationKey = key;
+    }
+  }
+
   private boolean approachingCandidate() {
     return traversal != null && reply != null && traversal.canReplace(reply);
   }
@@ -830,6 +1084,7 @@ public final class NativeResidentController {
       nativeQueue.add(nativeReply.queueNanos());
       if (!nativeReply.key().equals(searchKey) || searchKey.mapRevision() != mapRevision) return;
       if (nativeReply.status() != Status.FOUND) {
+        rejectedRoute(nativeReply.reason(), nativeReply.points());
         lastInterrupt = "native_route:" + nativeReply.reason();
         reply = path = new Result(searchKey, nativeReply.status(), List.of(), 0, 0);
         return;
@@ -841,6 +1096,9 @@ public final class NativeResidentController {
               && inspected.steps().stream()
                   .allMatch(s -> NativeCivilianGeometry.executableActions().contains(s.action()));
       if (!allowed) {
+        rejectedRoute(
+            inspected.reason().isEmpty() ? "unsupported_traversal" : inspected.reason(),
+            nativeReply.points());
         rejectedNativeRoutes++;
         for (var step : inspected.steps())
           if (!NativeCivilianGeometry.executableActions().contains(step.action()))

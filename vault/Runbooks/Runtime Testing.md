@@ -131,3 +131,18 @@ Native solver paths containing unsupported traversal remain rejected. The fallba
 captures at most 32 local tiles per tick, radius 16, then advances bounded A*. Search
 progress extends only the idle watchdog; a 20-second absolute request deadline remains.
 See [pending native traversal](../../TASK_Actor_Native_Traversal.md).
+
+### Navigation preparation regression (42.21 isolated worktree)
+
+Use `./dayone civilian-headless house prefetch=0`, then `prefetch=1` and `prefetch=3`
+sequentially, inspecting each native receipt before advancing. These runs preserve four
+prewarmed bodies across one-house, blocked-exit and four-independent-resident rounds.
+Failure cleanup must show zero occupied/four parked or explicitly retain/quarantine
+uncertain ownership before a new disposable world. Do not infer three prepared native
+legs from a three-action house plan: only its available WALK suffix is exercised.
+
+The focused watched specification is in the current visual-regression artifact alongside
+its checklist. Use ordinary client AKRDevTools's NPC debug context-menu toggle and select
+each Actor to inspect current/tail/prepared/rejected routes. Apply the watched-testing
+skill, one spectator by default, and warn before launching the client. The code-only
+Lua drawing tests validate transport/projection/bounds, not actual game graphics.

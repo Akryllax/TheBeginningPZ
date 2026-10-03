@@ -189,3 +189,19 @@ from the interrupted watched run; do not restart into a fresh world to hide that
 See [Actor Native Traversal](TASK_Actor_Native_Traversal.md) for the explicitly deferred
 executors suggested by engine routes. Unsupported paths remain rejected; walk/door
 alternatives do not qualify fence, window, wall or stair traversal.
+
+
+## 2026-10-03 navigation preparation follow-up (42.21 worktree)
+
+Implemented checked-route tails, configurable ordered future-leg preparation, conservative
+local clearance/doorway claims, no-progress local replan and ordinary-Lua NPC debug overlay.
+See `vault/Design/Resident Plans and Locomotion.md` and Current State for contracts and
+preserved native failures. Depth properties are startup-local; weighted future branching
+remains out of scope. Tests cover depth 0/1/2/3 and budgets/invalidation/priority; the current
+house plan has only one future WALK, so a three-successor native fixture remains separate.
+
+Prepared focused watched definition:
+`artifacts/visual-regression/20261003-182027-03a6d4f6/navigation-overlay-batch.json`.
+One seat, warning before client launch, automatic placement/protection/daylight/loadout.
+No new watched verdict or two-client qualification. Native receipt must show completion
+and ownership-safe cleanup before watched advancement.

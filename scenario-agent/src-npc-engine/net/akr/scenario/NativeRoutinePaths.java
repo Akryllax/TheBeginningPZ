@@ -10,16 +10,29 @@ import zombie.characters.IsoPlayer;
 
 /** Shared bounded native route jobs; movement and world validation remain on the game thread. */
 final class NativeRoutinePaths {
+  static net.akr.scenario.npc.core.CivilianNavigationSettings settings =
+      net.akr.scenario.npc.core.CivilianNavigationSettings.DEFAULT;
   private static final Map<CivilianPool.Token, Key> current = new HashMap<>();
   private static final CivilianPathRequests<IsoPlayer> requests =
       new CivilianPathRequests<>(
-          new NativeCivilianNavigation(), k -> k.equals(current.get(k.actor())));
+          new NativeCivilianNavigation(),
+          k -> k.equals(current.get(k.actor())),
+          () -> settings.speculativeJobs());
 
   static boolean submit(Key key, IsoPlayer body, Tile from, Tile goal, long now) {
+    return submit(key, body, from, goal, now, false);
+  }
+
+  static boolean submit(
+      Key key, IsoPlayer body, Tile from, Tile goal, long now, boolean speculative) {
     GameHooks.ownThread();
     if (!current.containsKey(key.actor()) && current.size() >= 4) return false;
     current.put(key.actor(), key);
-    return requests.submit(key, body, point(from), point(goal), now);
+    return requests.submit(key, body, point(from), point(goal), now, speculative);
+  }
+
+  static boolean current(Key key) {
+    return key.equals(current.get(key.actor()));
   }
 
   private static CivilianPathRequests.Point point(Tile tile) {

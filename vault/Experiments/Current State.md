@@ -1,10 +1,97 @@
 ---
 type: handoff
-status: stationary-lifecycle-accepted-neighborhood-planned
-updated: 2026-10-02
+status: navigation-preparation-native-passed-watched-pending
+updated: 2026-10-03
 ---
 
 # Current state
+
+## Configurable route preparation and diagnostics (2026-10-03)
+
+42.21 isolated worktree implements full checked-route tail refills, bounded ordered future
+WALK preparations (server depth 0..6), active-search priority, native-width local
+clearance/short sidesteps/doorway yielding and admin-only ISUI debug paths. No core game
+files, client Java agent, new protobuf channel or .160 production changes. See
+[[../Design/Resident Plans and Locomotion]] for the current contract and startup settings.
+
+Code-only runtime suite `artifacts/runtime-tests/20261003-181018-1e8a5619/` passed
+316 Python/Lua tests, Java unit/integration checks and native-worker component/wire checks.
+Further targeted diagnostic/configuration tests passed after that checkpoint.
+Actual overlay rendering, crossing/doorway fairness, native multi-leg depths and two-client
+agreement require separate evidence; no new visual acceptance has been claimed.
+
+Native fixture failures are preserved, never treated as passes:
+
+- `20261003-175920-e178ae`: distinct container access setup failed before any controllers
+  or tagged inventory. Server and worker stopped. Four constructed bodies, one occupied,
+  three parked. That reserved live body remains owned by the archived disposable world;
+  it is quarantined offline, not reclaimed or reported cleaned. No current runtime owns it.
+- `20261003-180843-279e29`: a radius-24 request exceeded the existing radius-16 capture
+  contract. Reverted that expansion. New bounded failure cleanup retired the exact body:
+  occupied zero, four parked, original failure retained in native report.
+- `20261003-181006-bce7b4`: cardinal/diagonal access selection exposed a stalled approach
+  to an unsuitable diagonal access. Operator stopped the disposable server and worker;
+  logs/save retained without a successful native report. The single live assignment and
+  exact tagged scene item stay owned by that stopped world, quarantined offline. No body,
+  item or native socket was transferred or deleted to erase the failure.
+
+Fixture now prefers cardinal access for the first Actor and maintains loaded survey cells
+throughout execution. Four residents use separate real-container access positions instead
+of depending on overlap at a single center. Depth-three native retry `20261003-181341-14205a` passed the one-Actor and blocked-exit
+rounds and used prepared return paths. The four-Actor round exposed sidestep oscillation
+against stationary completed residents and timed out. Cleanup also lost an original door
+identity and correctly retained four bodies; server/worker are stopped, with ownership
+quarantined offline in `ownership-quarantine.json`. This is a failed batch, not four-Actor
+qualification. Observed total work p95/p99 1.9/3.6 ms includes long mostly-idle time; cold
+maximum 152.7 ms. These measurements do not qualify active population capacity.
+
+Follow-up adds a two-second progress check and bounded three-second local obstacle
+snapshot, leaving static cached geometry untouched. A new native retry is required.
+
+
+### Native local-obstacle retry passed
+
+`20261003-182358-1a8f20`, epoch `37b8f933-7c5c-4335-b0f9-d3041cce37cb`,
+agent `71dc7516628079c5eb9a57c021325bb859e6feb588cee22f42b074dbd12b2fae`,
+passed with depth three configured: six completed routines, one blocked-exit check,
+four independent residents, four constructed bodies, six reassignments, four parked,
+zero occupied and exact scene cleanup confirmed. Every resident in the final round
+used a prepared return path. Two used bounded local obstacle fallback. Source is dirty
+at this receipt; archived agent and manifest identify the actual deployed build.
+
+Total work p95/p99 3.2/5.1 ms; house p95/p99 3.2/5.0 ms; cold maximum 150.4 ms.
+Performance target is not met/qualified; do not claim this supports crowds. Native queue
+p95 in the four-resident round ranged about 102..399 ms. Native same-goal requests still
+occur after dynamic blockers/geometry changes; promotion hits are not a promise of zero
+replans. The fixture only provides one future WALK per accepted plan. Depth-three
+storage/ordering is detached-tested; a native three-successor route remains pending.
+
+Latest Python/Lua run passed 325 tests; fresh final Java component and integration
+checks passed, as did lint. Compatibility report
+`artifacts/compat/runs/20261003T181550.157683Z/` passes code/hook layers but exits 2
+for existing migration/native/watched/two-client approval gates. Normal admission stays
+four, no ambient module activation and no .160 changes.
+
+Depth-zero native control `20261003-182716-4222ff` also passed: six complete routines,
+independent four-resident round, four constructed/parked bodies, zero occupied and zero
+preparation hits/discards. Two residents used the bounded local-obstacle fallback.
+Total work p95/p99 3.4/6.6 ms (cold max 146.4 ms); performance remains unqualified.
+
+Default-depth-one native run `20261003-183031-5ef24c`, epoch
+`9b6abee0-316c-4ab8-99fd-c63c5950ccf1`, agent
+`7529cb9799a027cdbb50516e486b427a953275d327e276fa36937a2781ab2ddd`, passed the
+same six routines with four parked/zero occupied and exact scene cleanup. All four final
+residents consumed a prepared return path; two used local-obstacle fallback. Total work
+p95/p99 3.4/6.7 ms, cold maximum 195.1 ms. All depth 0/1/3 native runs are stopped with
+worker processes stopped; archived failure worlds remain separately owned/quarantined.
+Combined successful evidence: 18 routines, three blocked-exit checks, three independent
+four-resident rounds. These are native functional passes, not crowd/performance or visual
+qualification. Full original performance targets remain pending; do not loosen them.
+
+Watched preparation: `artifacts/visual-regression/20261003-182027-03a6d4f6/` has the
+17-case general checklist and a focused `navigation-overlay-batch.json` (comparison,
+one-Actor house, blocked house, four-Actor house). Client has not been launched, new
+code is not installed into the running watched server, and no visual acceptance is implied.
 
 ## House watched batch: machine pass, human verdict pending (2026-10-02)
 

@@ -194,3 +194,19 @@ experiment actors. No synthetic locomotion or client Java injection is used.
 See [the runbook](../vault/Runbooks/Pedestrian%20Experiment.md) for controls, evidence and limits.
 Native walking and two-client consistency remain pending; do not equate the advertised
 `pedestrian-experiment-unvalidated` capability with campaign support.
+
+## Civilian navigation preparation (42.21 candidate)
+
+Server startup properties: `npc.prefetch.depth=1` (0..6),
+`npc.prefetch.max_nodes_per_actor=512` (128..768), and
+`npc.prefetch.max_running_jobs=1` (1..2 inside the shared two-job cap).
+Depth zero disables speculation while retaining checked-route window refills.
+Preparation never skips interaction effects or relaxes native traversal restrictions.
+See [resident locomotion](../vault/Design/Resident%20Plans%20and%20Locomotion.md)
+for identity, invalidation, local clearance and debug-overlay limits.
+
+`./dayone civilian-headless house prefetch=3` creates an isolated, unpublished-UDP
+native test with the requested startup depth; `prefetch=0` tests disabled preparation.
+The usual four-body pool is preserved between fixture rounds. Headless results do
+not establish visual or two-client acceptance. Failed fixtures attempt exact cleanup;
+uncertain ownership remains in the failure receipt and the preserved world.

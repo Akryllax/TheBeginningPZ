@@ -22,6 +22,9 @@ final class NativeHouseScene {
   private final List<IsoBarricade> barriers = new ArrayList<>();
   private final List<InventoryItem> items = new ArrayList<>();
   private final List<IsoPlayer> recipients = new ArrayList<>();
+  private final List<ItemContainer> sources = new ArrayList<>();
+  private final List<Candidate> accesses = new ArrayList<>();
+  private final Map<IsoPlayer, ItemContainer> assignedContainers = new IdentityHashMap<>();
   private zombie.iso.areas.IsoBuilding building;
   private int cursor;
   private boolean ready, activitySelected;
@@ -38,8 +41,8 @@ final class NativeHouseScene {
 
   /** Keep every server cell touched by the full survey, including an exact radius boundary. */
   static void keepLoaded() {
-    for (int y = Math.floorDiv(ORIGIN.y() - 24, 64); y <= Math.floorDiv(ORIGIN.y() + 24, 64); y++)
-      for (int x = Math.floorDiv(ORIGIN.x() - 24, 64); x <= Math.floorDiv(ORIGIN.x() + 24, 64); x++)
+    for (int y = Math.floorDiv(ORIGIN.y() - 40, 64); y <= Math.floorDiv(ORIGIN.y() + 40, 64); y++)
+      for (int x = Math.floorDiv(ORIGIN.x() - 40, 64); x <= Math.floorDiv(ORIGIN.x() + 40, 64); x++)
         ServerMap.instance.importantAreaIn(x, y);
   }
 
@@ -75,13 +78,18 @@ final class NativeHouseScene {
         double distance = Math.hypot(x - ORIGIN.x(), y - ORIGIN.y());
         if (candidate == null || s.getBuilding() == building || distance < 10 || distance > 28)
           continue;
-        for (int[] delta : new int[][] {{1, 0}, {0, 1}, {-1, 0}, {0, -1}}) {
+        for (int[] delta :
+            new int[][] {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}}) {
           var a = ServerMap.instance.getGridSquare(x + delta[0], y + delta[1], 0);
           if (a == null || !a.isFree(false) || a.HasStairs()) continue;
           var los = LosUtil.lineClear(IsoWorld.instance.currentCell, a.x, a.y, 0, x, y, 0, false);
           if (los == LosUtil.TestResults.Blocked
               || los == LosUtil.TestResults.ClearThroughClosedDoor) continue;
-          candidates.add(new Candidate(candidate, new Tile(a.x, a.y, 0), distance));
+          candidates.add(
+              new Candidate(
+                  candidate,
+                  new Tile(a.x, a.y, 0),
+                  distance + (delta[0] != 0 && delta[1] != 0 ? .1 : 0)));
           if (distance < best) {
             best = distance;
             container = candidate;
@@ -141,6 +149,19 @@ final class NativeHouseScene {
             .filter(c -> seen.contains(c.at()))
             .min(Comparator.comparingDouble(Candidate::distance).thenComparing(Candidate::at))
             .orElseThrow(() -> new IllegalStateException("house_no_supported_container_access"));
+    accesses.clear();
+    var unique = new HashSet<Tile>();
+    for (var c :
+        candidates.stream()
+            .filter(c -> seen.contains(c.at()))
+            .sorted(Comparator.comparingDouble(Candidate::distance).thenComparing(Candidate::at))
+            .toList()) {
+      if (unique.add(c.at())) accesses.add(c);
+      if (accesses.size() == 4) break;
+    }
+    if (accesses.size() < 4)
+      throw new IllegalStateException(
+          "house_distinct_access_missing:" + accesses.size() + ":candidates=" + candidates.size());
     container = chosen.container();
     activity = chosen.at();
     activitySelected = true;
@@ -237,14 +258,28 @@ final class NativeHouseScene {
     for (var door : exits) if (door.isOpen() && observed.add(door)) observedOpenings++;
   }
 
+  /**
+   * Each civilian gets a real reachable access point, so delayed collection cannot occupy all
+   * destinations.
+   */
+  Tile activityFor(IsoPlayer actor, int slot) {
+    if (slot < 0 || slot >= accesses.size())
+      throw new IllegalArgumentException("house_access_slot");
+    var chosen = accesses.get(slot);
+    assignedContainers.put(actor, chosen.container());
+    return chosen.at();
+  }
+
   NativeItemCollection collection(IsoPlayer actor, String tag) {
-    InventoryItem item = container.AddItem("Base.Pen");
+    ItemContainer source = assignedContainers.getOrDefault(actor, container);
+    InventoryItem item = source.AddItem("Base.Pen");
     if (item == null) throw new IllegalStateException("house_fixture_item_creation");
     item.getModData().rawset("AKRHouseFixture", tag);
     items.add(item);
     recipients.add(actor);
-    GameServer.sendAddItemToContainer(container, item);
-    return new NativeItemCollection(container, item, actor);
+    sources.add(source);
+    GameServer.sendAddItemToContainer(source, item);
+    return new NativeItemCollection(source, item, actor);
   }
 
   /** Remove only exact tagged fixture items; unknown ownership retains the scene. */
@@ -252,17 +287,20 @@ final class NativeHouseScene {
     while (!items.isEmpty()) {
       var item = items.getFirst();
       var owner = item.getContainer();
-      if (owner != container && owner != recipients.getFirst().getInventory())
+      ItemContainer source = sources.getFirst();
+      if (owner != source && owner != recipients.getFirst().getInventory())
         throw new IllegalStateException("house_fixture_item_owner_unknown");
       if (!owner.contains(item)) throw new IllegalStateException("house_fixture_item_missing");
-      if (owner == container) GameServer.sendRemoveItemFromContainer(container, item);
+      if (owner == source) GameServer.sendRemoveItemFromContainer(source, item);
       owner.Remove(item);
       if (owner.contains(item)) throw new IllegalStateException("house_fixture_item_cleanup");
       items.removeFirst();
       recipients.removeFirst();
+      sources.removeFirst();
     }
     items.clear();
     recipients.clear();
+    assignedContainers.clear();
     blockExits(false);
     for (var entry : originalOpen.entrySet()) {
       var door = entry.getKey();

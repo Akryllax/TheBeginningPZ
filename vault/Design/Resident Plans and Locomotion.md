@@ -182,3 +182,67 @@ test checks, not latency-compensated multiplayer qualification.
 Do not mark these corrections visually accepted until a new installed-build watched
 run passes both telemetry and the user's observation. The old live test remains on the
 previous build while native/component validation runs.
+
+## Configurable preparation and local clearance (2026-10-03, 42.21 candidate)
+
+Accepted implementation keeps the full checked route behind the existing eight-edge
+execution window. Refill at four remaining edges consumes that route rather than asking
+for the same destination again. Physical collision, reaction holds and safe boundary
+cancellation remain authoritative. A changed goal cannot retain an obsolete tail.
+
+An ordered collection prepares future WALK actions without advancing the durable plan
+cursor or executing WAIT/COLLECT effects. Each entry binds epoch, Actor generation,
+resident, plan revision, action/predecessor, expected physical origin and geometry revision.
+Promotion requires the exact identity and actual origin; any mismatch uses ordinary search.
+Threats, reaction, offline state and geometry changes discard speculation. A rejected
+prefix invalidates its dependent suffix. Preparation never constructs engine bodies.
+
+Startup server properties (strict bounds; restart needed to change):
+
+```properties
+npc.prefetch.depth=1
+npc.prefetch.max_nodes_per_actor=512
+npc.prefetch.max_running_jobs=1
+```
+
+Depth permits 0..6; node cap 128..768; speculative concurrency 1..2 within the existing
+shared two-job limit. Actual active requests have admission priority. Native routes remain
+capped at 128 nodes each. More configured depth only prepares actions actually present
+in the accepted plan; it does not invent actions. Weighted/seeded branching is a future
+planner extension, not implemented here.
+
+Local clearance samples at most 25 nearby squares and 64 moving objects per Actor step.
+It tests a swept proposed step against native body widths, permits separation from an
+initial overlap, tries a short collision-checked sidestep within one tile of the current
+segment, or yields. The adapter never moves other bodies or disables collision. Doorway
+claims are bounded to 16, expire after 500 ms and release on stop/pause/edge completion.
+After two seconds of unsuccessful yield the normal blocked/replan path takes over.
+Missing/saturated observations yield conservatively. This is sequential local steering,
+not a velocity-obstacle solver or a shared path-corridor cache.
+
+AKRDevTools provides an admin-only, disposable-world client overlay using stock ISUI
+lines and isometric projection. No raw OpenGL, Java client agent or Observer dependency.
+Right-click → NPC debug overlay; four selection buttons plus paths/labels/rejected toggles.
+All admitted Actors have brief labels and distinct logical-resident colors; only the
+selected Actor has detailed paths/actions. Current edges are bright, retained tail dim,
+prepared legs dashed/dimmer and rejected candidates red. Summary/detail updates are
+4/2 Hz, subscriptions cap at four and expire after 2.5 seconds. Drawing caps at 512
+primitives/frame; detailed geometry is bounded. Epoch, generation, action, plan and
+geometry changes invalidate old details. Overlay and actual local avoidance remain
+watched gates; code-only drawing tests do not qualify appearance or multiplayer.
+
+Prepared watched order: WALK/RUN regression; HOUSE_ROUTINE/1; HOUSE_BLOCKED/1;
+HOUSE_ROUTINE/4 with distinct real-container access points, then narrow doorway/crossing
+inspection with selected debug paths. Preserve one protected spectator, daylight,
+announcements and loaded 9mm. Warn before client launch. Two-client agreement remains
+separate. Headless depth 0/1/3 checks exercise available routine legs; a native plan with
+three consecutive prepared WALK legs is additional coverage still to add.
+
+A native four-resident test exposed sidestep oscillation around a resident parked on a
+route tile. The adapter now requires at least 0.05 tiles of progress toward its current
+edge goal within two seconds. On failure it snapshots at most 64 already-sampled body
+tiles and overlays them on the next bounded local search for three seconds. Destination
+and diagonal-corner occupancy are excluded without changing the static geometry cache;
+the actual movement step still validates live native clearance. Preparation is suspended
+while this temporary local obstacle snapshot is active. A permanently occupied goal can
+still require waiting/backoff; no body is moved aside or made noncollidable.

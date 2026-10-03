@@ -66,6 +66,35 @@ final class NativeHouseRoutineBatch {
         + controllers.stream().map(NativeResidentController::routineNavigationSummary).toList();
   }
 
+  /** Retire only known live fixture bodies; uncertain resources remain in the receipt. */
+  boolean abort(long now) throws Exception {
+    if (pool == null) return true;
+    if (phase != -1) {
+      IsoPlayer restorer =
+          bodies.isEmpty()
+              ? tokens.stream().map(pool::body).filter(Objects::nonNull).findFirst().orElse(null)
+              : bodies.getFirst();
+      if (scene != null && restorer != null) scene.cleanup(restorer);
+      controllers.forEach(NativeResidentController::dispose);
+      for (var token : tokens) {
+        var body = pool.body(token);
+        if (body == null || body.isDead())
+          throw new IllegalStateException("house_abort_uncertain_body:" + token);
+        if (!bodies.contains(body)) bodies.add(body);
+        if (!pool.retire(token)) throw new IllegalStateException("house_abort_retire:" + token);
+      }
+      phase = -1;
+    }
+    pool.tick(++tick, now);
+    CivilianPool.Retired retired;
+    while ((retired = pool.pollRetired()) != null) {
+      int index = tokens.indexOf(retired.token());
+      if (index < 0) throw new IllegalStateException("house_abort_identity");
+      actors.park(retired.token(), bodies.get(index), retired.snapshot());
+    }
+    return pool.occupied() == 0;
+  }
+
   boolean tick(long now) throws Exception {
     long began = System.nanoTime();
     try {
@@ -77,6 +106,7 @@ final class NativeHouseRoutineBatch {
                 + controllers.stream()
                     .map(c -> c.logical().rawget("reason") + ":" + c.wireTrace())
                     .toList());
+      NativeHouseScene.keepLoaded();
       zombie.network.ServerMap.instance.characterIn(
           Math.floorDiv(NativeHouseScene.ORIGIN.x(), 8),
           Math.floorDiv(NativeHouseScene.ORIGIN.y(), 8),
@@ -121,7 +151,9 @@ final class NativeHouseRoutineBatch {
         for (var token : tokens) {
           var body = pool.body(token);
           bodies.add(body);
-          var c = new NativeResidentController(pool, actors, token, scene.activity);
+          var c =
+              new NativeResidentController(
+                  pool, actors, token, scene.activityFor(body, controllers.size()));
           c.nativeRoutineRouting();
           controllers.add(c);
           var collection = scene.collection(body, token.resident());

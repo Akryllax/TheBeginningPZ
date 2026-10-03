@@ -10,6 +10,7 @@ public final class RuntimeUnitFixture {
     CivilianFixture.run();
     ResidentExecutionFixture.run();
     ContinuousMovementFixture.run();
+    NavigationPreparationFixture.run();
     NativeGaitSpeedFixture.run();
     PlannerTransportFixture.run();
     CivilianCombatFixture.run();

@@ -34,7 +34,7 @@ def running(m):
     ).stdout.strip()
 
 
-def prepare(m, combat_probe=False, survival=False, planner=False, house=False):
+def prepare(m, combat_probe=False, survival=False, planner=False, house=False, prefetch_depth=1):
     if running(m):
         raise RuntimeError("Headless test is already running; use civilian-headless status/stop")
     with socket.socket() as test:
@@ -96,6 +96,7 @@ def prepare(m, combat_probe=False, survival=False, planner=False, house=False):
         f"headless.survival={str(survival).lower()}\n"
         f"headless.planner={str(planner).lower()}\n"
         f"headless.house={str(house).lower()}\n"
+        f"npc.prefetch.depth={prefetch_depth}\n"
         "bandits_update_file=/opt/upstream/BanditUpdate.lua\n",
     )
     data = {
@@ -135,9 +136,9 @@ def stop(m):
     scenario.write_private(target / "container.log", m.redact(logs.stdout + logs.stderr))
 
 
-def run(m, combat_probe=False, survival=False, planner=False, house=False):
+def run(m, combat_probe=False, survival=False, planner=False, house=False, prefetch_depth=1):
     m.run([m.PYTHON, m.ROOT / "scripts/build_scenario_agent.py", "--test", "--test-layer", "unit"])
-    data, target = prepare(m, combat_probe, survival, planner, house)
+    data, target = prepare(m, combat_probe, survival, planner, house, prefetch_depth)
     m.run([m.PODMAN, "rm", CONTAINER], capture=True, check=False)
     m.run(
         [
@@ -205,7 +206,17 @@ def run(m, combat_probe=False, survival=False, planner=False, house=False):
 
 def dispatch(m, arguments):
     action = arguments[0] if arguments else "run"
-    if len(arguments) > 1 or action not in {
+    prefetch_depth = 1
+    if len(arguments) == 2 and arguments[1].startswith("prefetch="):
+        try:
+            prefetch_depth = int(arguments[1].split("=", 1)[1])
+        except ValueError as error:
+            raise RuntimeError("prefetch depth must be an integer from 0 to 6") from error
+        if not 0 <= prefetch_depth <= 6 or action not in {"house", "planner"}:
+            raise RuntimeError("prefetch depth 0..6 is only available for house/planner")
+    elif len(arguments) > 1:
+        raise RuntimeError("Use house/planner prefetch=0..6")
+    if action not in {
         "run",
         "combat-probe",
         "survival",
@@ -224,6 +235,7 @@ def dispatch(m, arguments):
             action == "survival",
             action in {"planner", "house"},
             action == "house",
+            prefetch_depth,
         )
     elif action == "stop":
         stop(m)

@@ -122,8 +122,8 @@ final class ContinuousMovementFixture {
         t.view().phase() == CivilianTraversal.Phase.COMPLETE && p.stops == 1,
         "no intermediate stop during handoff");
     check(
-        Math.abs(p.x - 8.5) < .001 && t.completedEdges() == 8,
-        "continuous bounded route reached expected end");
+        Math.abs(p.x - 12.5) < .001 && t.completedEdges() == 12,
+        "retained replacement tail reaches full destination without another request");
     p = new Port();
     t = new CivilianTraversal(p);
     t.start(route(1, 0, 4));

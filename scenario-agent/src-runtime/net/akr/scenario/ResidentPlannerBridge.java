@@ -15,6 +15,19 @@ final class ResidentPlannerBridge {
   static String diagnostic = "not_started";
   private static long inFlight, submitted;
 
+  /** Game-thread-only, bounded read-only view of currently admitted controllers. */
+  static KahluaTable debugRows(int selected) {
+    GameHooks.ownThread();
+    var rows = zombie.Lua.LuaManager.platform.newTable();
+    int i = 0;
+    for (var c : controllers) {
+      var summary = c.debugSnapshot(false);
+      boolean detailed = ((Number) summary.rawget("actor")).intValue() == selected;
+      rows.rawset((double) ++i, detailed ? c.debugSnapshot(true) : summary);
+    }
+    return rows;
+  }
+
   static boolean pending() {
     return inFlight != 0 || incoming != null;
   }

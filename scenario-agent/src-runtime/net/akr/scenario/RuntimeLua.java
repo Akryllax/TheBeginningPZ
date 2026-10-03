@@ -88,6 +88,17 @@ final class RuntimeLua {
                 return frame.push(false, failure.getMessage());
               }
             });
+    api.rawset(
+        "npcDebug",
+        (JavaFunction)
+            (frame, count) -> {
+              try {
+                int selected = frame.get(0) instanceof Number n ? n.intValue() : -1;
+                return frame.push(ResidentPlannerBridge.debugRows(selected));
+              } catch (RuntimeException failure) {
+                return frame.push(null, failure.getMessage());
+              }
+            });
     return api;
   }
 

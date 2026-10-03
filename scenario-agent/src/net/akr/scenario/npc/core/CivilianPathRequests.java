@@ -34,7 +34,7 @@ public final class CivilianPathRequests<B> {
     final Point start, goal;
     final long queued;
     long submitted;
-    boolean running;
+    boolean running, speculative;
     Reply reply;
 
     Job(Key key, B body, Point start, Point goal, long now) {
@@ -52,13 +52,26 @@ public final class CivilianPathRequests<B> {
   private final Map<Integer, Long> nextSubmission = new HashMap<>();
   private long lastTick = Long.MIN_VALUE;
   private int running;
+  private final IntSupplier speculativeLimit;
 
   public CivilianPathRequests(Driver<B> driver, Predicate<Key> current) {
+    this(driver, current, () -> 1);
+  }
+
+  /** Supply a server-local limit; active navigation always takes admission priority. */
+  public CivilianPathRequests(
+      Driver<B> driver, Predicate<Key> current, IntSupplier speculativeLimit) {
+    this.speculativeLimit = speculativeLimit;
     this.driver = driver;
     this.current = current;
   }
 
   public boolean submit(Key key, B body, Point start, Point goal, long now) {
+    return submit(key, body, start, goal, now, false);
+  }
+
+  /** Speculative requests share all ordinary queue, mover and cooldown bounds. */
+  public boolean submit(Key key, B body, Point start, Point goal, long now, boolean speculative) {
     Objects.requireNonNull(key);
     Objects.requireNonNull(body);
     Objects.requireNonNull(start);
@@ -73,7 +86,9 @@ public final class CivilianPathRequests<B> {
     for (Job old : new ArrayList<>(jobs.values()))
       if (old.key.actor().slot() == key.actor().slot()) cancel(old.key.actor());
     if (jobs.size() >= 4) return false;
-    jobs.put(key.actor(), new Job(key, body, start, goal, now));
+    Job added = new Job(key, body, start, goal, now);
+    added.speculative = speculative;
+    jobs.put(key.actor(), added);
     return true;
   }
 
@@ -93,7 +108,12 @@ public final class CivilianPathRequests<B> {
       }
     }
     if (running >= 2) return;
-    for (Job j : jobs.values()) {
+    var ordered = new ArrayList<>(jobs.values());
+    ordered.sort(Comparator.comparing(j -> j.speculative));
+    long speculativeRunning =
+        jobs.values().stream().filter(j -> j.running && j.speculative).count();
+    for (Job j : ordered) {
+      if (j.speculative && speculativeRunning >= speculativeLimit.getAsInt()) continue;
       if (j.running
           || j.reply != null
           || now < nextSubmission.getOrDefault(j.key.actor().slot(), Long.MIN_VALUE)) continue;

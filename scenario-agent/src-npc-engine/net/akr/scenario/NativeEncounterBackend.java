@@ -499,7 +499,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
                   actors,
                   c.token,
                   houseCase()
-                      ? house.activity
+                      ? house.activityFor(c.actor, c.slot)
                       : new CivilianNavigation.Tile(X + c.slot * 5, Y + 8, 0),
                   definition.seed() + c.slot);
           if (houseCase()) {

@@ -67,6 +67,7 @@ public final class CivilianTraversal {
   private boolean started, deferredCancel;
   private String reason = "";
   private Result replacement;
+  private Result retained, replacementRetained;
   private long completedEdges;
 
   public CivilianTraversal(Port port) {
@@ -78,13 +79,40 @@ public final class CivilianTraversal {
       throw new IllegalStateException("action_owned");
     if (route.status() != Status.FOUND || route.route().isEmpty())
       throw new IllegalArgumentException("route_required");
-    this.route = route;
+    retained = route;
+    this.route = window(route, 0);
     step = 1;
     started = false;
     deferredCancel = false;
-    replacement = null;
+    replacement = replacementRetained = null;
     reason = "";
     phase = route.route().size() == 1 ? Phase.COMPLETE : Phase.RUNNING;
+  }
+
+  /** True while the accepted route has nodes outside the execution window. */
+  public boolean hasRetainedTail() {
+    return retained != null && route != null && route.route().size() < retained.route().size();
+  }
+
+  private Result window(Result full, int last) {
+    return new Result(
+        full.key(),
+        full.status(),
+        List.copyOf(full.route().subList(0, Math.min(full.route().size(), last + WINDOW + 1))),
+        full.expansions(),
+        full.cost());
+  }
+
+  private void refill() {
+    if (!deferredCancel
+        && replacement == null
+        && hasRetainedTail()
+        && route.route().size() - step <= REFILL) route = window(retained, step - 1);
+  }
+
+  /** Complete accepted route for diagnostics; execution remains window bounded. */
+  public Result acceptedRoute() {
+    return retained == null ? route : retained;
   }
 
   public Result route() {
@@ -138,6 +166,8 @@ public final class CivilianTraversal {
     int prefix = Math.max(0, anchor - step + 1), capacity = WINDOW - prefix;
     if (capacity < 1) return false;
     deferredCancel = false;
+    retained = null;
+    replacementRetained = next;
     route =
         new Result(
             route.key(),
@@ -158,7 +188,8 @@ public final class CivilianTraversal {
   private void join() {
     if (started || replacement == null || !port.at(replacement.route().getFirst())) return;
     route = replacement;
-    replacement = null;
+    retained = replacementRetained;
+    replacement = replacementRetained = null;
     step = 1;
     started = false;
     phase = route.route().size() == 1 ? Phase.COMPLETE : Phase.RUNNING;
@@ -172,6 +203,7 @@ public final class CivilianTraversal {
     }
     try {
       port.frame();
+      refill();
       join();
       if (phase == Phase.COMPLETE) {
         try {
@@ -218,6 +250,7 @@ public final class CivilianTraversal {
                 port.stop(key);
                 phase = Phase.CANCELLED;
               } else {
+                refill();
                 join();
                 if (step >= route.route().size()) {
                   port.stop(key);
@@ -252,7 +285,8 @@ public final class CivilianTraversal {
   }
 
   public void cancel(Cancellation policy) {
-    replacement = null;
+    replacement = replacementRetained = null;
+    retained = null;
     if (policy == Cancellation.DEFER_TO_BOUNDARY && phase == Phase.RUNNING) {
       deferredCancel = true;
       return;
@@ -261,6 +295,7 @@ public final class CivilianTraversal {
   }
 
   public void cancel() {
+    retained = replacementRetained = null;
     if (phase == Phase.UNRESOLVED) return;
     replacement = null;
     deferredCancel = false;
