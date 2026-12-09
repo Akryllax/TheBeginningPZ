@@ -146,3 +146,36 @@ its checklist. Use ordinary client AKRDevTools's NPC debug context-menu toggle a
 each Actor to inspect current/tail/prepared/rejected routes. Apply the watched-testing
 skill, one spectator by default, and warn before launching the client. The code-only
 Lua drawing tests validate transport/projection/bounds, not actual game graphics.
+
+## Courtesy recovery and population progression
+
+In the isolated 42.21 worktree, `./dayone civilian-headless courtesy` runs a two-Actor
+choke-point reproduction using the existing disposable headless service. It must observe a
+real waiting-path receiver, actual courtesy displacement with the same committed action,
+both original goals completed, restored doors, parked bodies and an empty courtesy registry.
+It is reported as `courtesy_pair`, not a street-population pass. This command launches no
+ordinary client and does not qualify client replication or visible movement.
+
+After its native pass, use `./dayone civilian-headless street 16`, then `street 32`.
+Do not overwrite runtime bundles during a run. Preserve failed receipts and confirm pool,
+door and courtesy cleanup before another attempt. Injury component reports separate normal
+native health-update work and per-hit updates from bookkeeping/contact/reach/LOS. The parent
+injury timer also includes input-list construction; do not sum inclusive and exclusive probes.
+The focused courtesy and updated 16 runs pass; 32 runs fail the overall throughput deadline and, after fair-order scheduling, an
+active/active passage stall. Keep this distinction and the unmet performance targets in Current State.
+
+
+## Street stabilization native gates
+
+Run sequentially in the isolated42.21 checkout: `civilian-headless rest`,
+`civilian-headless navigation-check`, `civilian-headless cleanup-check`,
+`civilian-headless house`, then `civilian-headless street 4`. Inspect each receipt and verified cleanup before advancing.
+The rest check requires exact furniture entry, measured seated endurance recovery,
+bounded duration, confirmed exit and exact Actor reuse. The navigation check requires
+actual loaded collider and door fixtures; missing fixtures remain explicit failures.
+The cleanup check deliberately fails after the first controller is registered. It passes
+only after exact token-to-body reconciliation parks all four original bodies, leaves no
+occupied slots or courtesy work, and emits the named `partial_setup_cleanup` case.
+An unrelated setup or cleanup failure must remain a failure.
+Do not start another32-Actor watched run merely because detached code tests pass.
+The ordinary client is not launched by this sequence.

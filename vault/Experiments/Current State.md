@@ -1,10 +1,539 @@
 ---
 type: handoff
-status: plan-driven-travel-native-passed-watched-pending
-updated: 2026-10-03
+status: street-stabilization-seating-visual-failed
+updated: 2026-10-19
 ---
 
 # Current state
+
+## 2026-10-19 — Watched stabilization: machine pass, seating visual FAILED
+
+World `20261019-000625-d81c2b`, batch `20261019-001227-0a093a4d`, fixed agent fb867ff2…,
+one ordinary42.21 client. All four cases completed machine checks and verified cleanup:
+REST1, blocked-house1, house4, street4/180s. Four constructed bodies handled ten assignments;
+all four parked and resource ledgers empty. Street completed11 outings, street work p95/p99
+1.0/1.5ms; whole event1.1/1.6ms, maximum8.42ms. All case-scoped client ERROR/Exception counts0,
+but964 null-object packet WARNs remain.93 client OnTick windows, maximum gap69ms.
+Cleanup.total maximum was2.757ms for REST and1.306ms for street in this run. These are
+one-client/low-count measurements, not32-resident or two-client qualification.
+
+Human visual verdict FAILED: "During sitting: NPC got physically over the chair, but did not
+play the animation of sitting. So they visually where just standing and clipping over the
+chair. No other actions where displayed, appart from walking/running."
+Verbatim feedback is archived by `record-feedback failed`; machine pass remains separate.
+Case1 samples prove the mismatch: ten samples during native REST show server
+`PlayerSitOnFurnitureState` but visible client `IdleState`/`idle`. Server exact-seat entry,
+9-second rest, endurance0.400882→0.452383, exit and home return do not establish presentation.
+House collection effects have no accepted collection animation. Do not describe activities or
+sitting as visually qualified. Diagnosing the native State packet/client presentation path;
+no automatic client/server restart or rerun authorized by this feedback.
+
+Evidence: `artifacts/scenario-tests/20261019-000625-d81c2b/encounter-batches/20261019-001227-0a093a4d/`.
+The test client and disposable server are left running; all event resources are cleaned.
+
+## 2026-10-19 — User resumed one-seat visual stabilization
+
+User explicitly requested "Launch visual test", resuming the paused launch for this test.
+Old idle session stopped cleanly with no owned actors. Fresh world
+`AKR_DayOne_Test_20261019_000625_d81c2b`, epoch
+`b8748831-9288-4a3d-b576-1fe6130bed00`, started on .132:16301 with one spectator.
+Fixed agent `fb867ff2d7406a948ed16ad6928da659c8a70b46a5481337d10c4d67de7a0b50`
+and57 source/server/client mod files verified. No existing game client detected before preparation.
+Pinned client join requested once after warning; runtime readiness gates the actual launch.
+Click to Start is manual; no desktop input. Await fresh user in-game readiness before
+`./dayone civilian-combat run stabilization` (REST1, blocked-house1, house4, street4/180s;
+ten assignments, zero hunters). No cases submitted yet; no visual acceptance claimed.
+
+Prelaunch inspection found the encounter wrapper swallowed launch errors in its readiness retry.
+It now retries handshake failures only and propagates launch/safety errors immediately, so a
+single join cannot relaunch automatically. Nine focused stabilization tests pass, including
+RuntimeError/ExistingClientError propagation with exactly one join call; targeted Ruff/diff pass.
+The earlier user stop remains historical evidence, not permission for unrelated launches.
+
+## 2026-10-19 — Review corrections implemented; code checks passed
+
+Fixed REST approach cancellation: the native adapter now gates controller stop and seat entry
+on the same exact selected pose tolerance (0.6 tiles, same floor). No stop is issued merely
+because the Actor entered the approach tile, or after native sitting has already begun.
+Lua keeps walking through an out-of-tolerance diagonal approach and clears movement/pending
+flags on seating or cancellation. Java fixtures exercise the production gate and stop-before-entry
+callback order; Lua tests cover diagonal approach, phase handoff and cancellation.
+
+Courtesy lookahead now starts after the physical step, is capped by remaining target distance,
+and requires full native static and freshly sampled dynamic corridor clearance. Every frame and
+early exit clears prior prediction. A production-helper fixture tests a peer outside the current
+frame sweep but inside predicted travel, the short final leg and stale-horizon reset.
+Street announcements now use the configured measurement duration instead of ten minutes.
+
+Client join no longer signals existing games or sends desktop/window input. It refuses detected
+clients (explicit servers excluded), holds a per-cache startup lock, records private per-launch
+stdout/stderr and stable process/session identity, and detects child exit or identity loss during
+readiness waits. Operator manually clicks Click to Start. Nine mocked launcher tests cover refusal,
+server exclusion, unavailable command/executable inspection, stale PID, early exit, lock lifecycle,
+private evidence and manual-only joining. This change does not authorize another launch.
+
+Validation: `artifacts/runtime-tests/20261018-233005-bcdee37b/report.md` PASSED 389 Python tests
+and Java unit/component fixtures. Pinned Java/native-hook integration report
+`artifacts/runtime-tests/20261018-232745-b85b5a49/report.md` PASSED. Final lint and diff check passed;
+review has no remaining material finding. C++ worker was unchanged by these fixes and not rebuilt.
+Latest built agent SHA256: `fb867ff2d7406a948ed16ad6928da659c8a70b46a5481337d10c4d67de7a0b50`.
+
+No client/server launch, stop, input, deployment or case submission during this correction pass.
+The previously prepared world has the earlier agent; it does not automatically load this build.
+Native seating/prediction presentation and watched asynchronous cleanup still need a fresh
+explicitly resumed one-seat visual run. Normal admission remains four; performance and two-client
+gates remain pending. Preserve the user stop below.
+
+## User stop — client launches paused
+
+User explicitly instructed: "STOP LAUNCHING THE GAME CLIENT / I AM PLAYING ON THE MAIN MONITOR".
+Cancelled pending `civilian-combat join` automation (PID1014177), which otherwise can send
+synthetic mouse input. Do not launch/relaunch clients, send input, reposition the player or
+submit tests until the user explicitly resumes testing. No test cases were submitted.
+Game processes left untouched. Disposable server remains running and idle.
+
+## 2026-10-19 — Focused watched stabilization batch prepared
+
+Added watched `FURNITURE_REST` (one Actor, exact native seat, seated recovery,
+exit and home-arrival assertions) and normal-profile four-resident street coverage.
+`./dayone civilian-combat run stabilization` schedules REST1, HOUSE_BLOCKED1,
+HOUSE_ROUTINE4 and STREET_ROUTINE4/180s: ten assignments, zero hunters, one spectator.
+Four-resident street roles map to slots0/8/20/28 while client report slots remain contiguous.
+The existing32 profile retains its dedicated admission gate. Exact lamp detour and opposing
+passage remain headless evidence, not visually qualified by this batch.
+
+Review fixed stage-sensitive visibility acknowledgment, relocation movement holds, and
+seated recovery baseline. Full offline report `artifacts/runtime-tests/20261018-223046-c5a539ae/report.md`
+passed Python, Java/native hooks and worker/wire layers. Final formatting-only rebuild/integration
+`20261018-223140-f277077f` passed; lint passed. Headless navigation validation now requires
+`static_obstacle=passed`; unavailable fixture evidence cannot qualify a pass.
+
+Fresh disposable world `AKR_DayOne_Test_20261018_223154_e4ce83` is READY on .132:16301,
+epoch `e3f84402-3581-4984-8981-8a576f7dfddc`. Deployed agent manifest and57 client mod file
+hashes matched current sources; one spectator. Pinned ordinary client launch requested after
+warning user. No cases submitted: waiting for fresh in-game readiness. Next command after
+readiness is `./dayone civilian-combat run stabilization`; record machine evidence and human
+feedback separately. Production .160 and frozen42.20 remain untouched.
+
+## 2026-10-18 — Street stabilization implementation and native checks
+
+Accepted design: [[Street Navigation and Activities]]. Implemented bounded rejection/failed-edge
+feedback, native static occupancy and prediction corridor checks, body-clear passage leases,
+doorway-free resting destinations, native chair/sofa REST and exact seat ownership,
+whole successor-plan prefetch (depth0..2, default1) sharing spare worker capacity, bounded
+cleanup with asynchronous durable snapshot writes, and client update/relevance diagnostics.
+No client launched; production .160 and frozen42.20 checkout untouched.
+
+Final coherent offline report `artifacts/runtime-tests/20261018-221924-dc0d8bb3/report.md`
+PASSED:373 Python tests and worker component/wire suite. Full Java fixtures,
+stock native import, all pinned premain hooks and compatibility guards pass. Review caught
+and fixed speculative cancellation permits, fractional coordinate/duration validation,
+retry-safe disposal and repeated urgent stop packets. The first native REST run passed
+entry/recovery/exit/same-body reuse; inspection then removed a duplicate native recovery
+path. Corrected run `20261018-211027-a822fd` also PASSED, one constructed body/two assignments,
+seated endurance0.400884→0.452886, exact furniture and bounded seated duration asserted.
+Final-source run `20261018-221347-2b26bc` repeats the pass: one constructed body, two
+assignments, endurance0.400884→0.452903, exact exit/reuse and one parked/occupied0.
+This is native functional evidence only, not a performance or client-pose qualification.
+
+Native four-resident street run `20261018-215152-a12a82` PASSED:15 completed outings
+(cycles7/2/2/4), four constructed/reused bodies, all four parked, occupied0. Whole successor
+plans were promoted15 times across the four residents. Accepted candidates are frequently
+invalidated when moving perception is incomplete; retain conservative guards and count
+those discards. Steady resident p95/p99=3.7/4.9ms; full agent3.9/5.7ms, cold maximum85.68ms.
+Functional success does not meet the p95<2ms release target or qualify32-resident capacity.
+
+House run `20261018-211950-57111b` PASSED six routines, blocked-exit recovery and four
+independent residents with original bodies and empty cleanup. Final-source house regression
+`20261018-221605-4eb156` repeats all six routines, blocked-exit recovery, independent four,
+verified courtesy and occupied0. House work p95/p99=3.1/5.4ms; performance targets remain
+unmet. Later navigation runs prove
+the stock lamp detour6.79tiles versus direct6, exact arrival. Run
+`20261018-215940-7fe662` FAILED the opposing-goal-distance assertion after both durable goals
+completed and an idle peer yielded away. It is not a navigation pass. Review identified
+short axial courtesy targets, premature return into the peer corridor, and a fixture that
+incorrectly required both completed residents to remain simultaneously at their original
+poses. Latest source adds longer lateral preference and bounded exact-peer holding;
+qualification now latches actual goal attainment and observed physical door crossings before
+success. Final run `20261018-221104-55f28e` PASSED both lamp and opposing-door cases: each
+resident reached its goal at distance0 and physically crossed x10754.5/y9833 in the correct
+direction; courtesy settled and occupied0. Door recovery was slow/indirect (travel15.95 and
+6.59tiles for the short opposing goals), so natural timing remains a watched/performance
+follow-up. Native work p95=3.6ms, cold maximum179.19ms; not release capacity qualification.
+Earlier failed receipts remain preserved.
+
+Partial setup exposed token/body retirement-order ambiguity and fixture-interest expiry.
+Cleanup now retains exact token-to-body ownership and peeks retirement receipts until parking
+succeeds. Injected partial-setup run `20261018-220917-12c58b` PASSED: expected setup
+failure, four constructed/four parked, occupied0 and empty courtesy state. Allocation preserves
+spacing/door exclusions, tries other surveyed houses and assigns one home per tick. Do not
+advance to32 until current native low-count gates pass. No new visual/client freeze or
+two-client replication acceptance is claimed. Normal admission remains four. Next: watched
+chair/sofa pose and exit, collision/prediction parity, blocked/rejected overlays, successor
+plan continuity and cleanup cadence; optimize conservative speculative invalidation and
+slow doorway recovery before returning to32. Source remains uncommitted; a local source
+checkpoint is saved under `artifacts/checkpoints/` with hashes and baseline identity.
+
+## 2026-10-18 — Watched street review interrupted on stale client reports
+
+User confirmed readiness. Event `feecbd05-41bf-41f7-b997-539d1852790a.1` ran456 active seconds,119 outings,
+then FAILED `observer_report_stale`. No street_actor_stalled failure this run.
+All32 Actors parked, cleanup VERIFIED, resource ledger empty.169 sustained drift episodes,
+8 bounded announcements. Street tick p95/p99 6.7/9.1ms.
+Evidence: `/var/home/akr/Documents/Projects/ZomboidDayOne/.tooling/worktrees/pz42.21/artifacts/scenario-tests/20261018-194118-7a9569/encounter-batches/20261018-194308-e7679c8b`. Human review reported problems: doorway resting/blockage; prop and NPC obstacle divergence;
+unclear BLOCKED reasons; absent rejected-path overlays; idle street pauses; and a noticeable
+cleanup freeze. The user explicitly did not pause or switch windows. No visual acceptance.
+Server stopped cleanly for implementation; no automatic retry or client launch.
+
+## 2026-10-18 — Visual review prepared
+
+User requested their visual review rather than code analysis. Fresh one-seat street world
+`AKR_DayOne_Test_20261018_194118_7a9569` started on .132:16301 with the previously tested
+agent `0122b7cdef662f1acaeaed5fb87e8635e525a4f18a5ac048cdde55b2c637c9de`.
+All57 companion client files unchanged and installation verified. Client launch warned
+and join requested. Await fresh user readiness before `./dayone civilian-combat run street`.
+32 residents, zero zombies, default600-second inspection. Drift warnings continue;
+critical/stall guards unchanged. No new acceptance or code fix claimed.
+
+
+### 2026-10-04 — Diagnostic street run ended; requested shutdown
+
+Run `20261004-025348-a9397df8`, world `20261004-025147-e769fd`, event
+`f1c8391d-949f-45f8-a1b1-8f20e1bdcad1.1` ended FAILED on
+`street_actor_stalled:8` after381 active seconds and100 completed outings.
+Drift warning policy worked:166 episodes recorded, chat capped at8; drift no longer
+aborted inspection. All32 Actors parked; cleanup VERIFIED; resource ledger empty.
+Machine report preserved in the run's encounter-batches directory. User left the test
+in background and deferred review; human visual acceptance remains PENDING.
+User requested closing client and test session after completion. Graceful client exit and disposable server/planner shutdown completed. Verified no
+ProjectZomboid64 client process and no running project containers. Scoped client log:
+zero new error lines. Street tick p95/p99:4.5/6.3ms, still outside release targets.
+
+
+## 2026-10-04 — Street viewing drift warning policy
+
+User authorized continuing the street inspection after sustained replica drift rather than
+immediate cleanup. STREET_ROUTINE alone now records drift episodes and emits at most eight
+announcements with ten-second spacing. Warning outcome remains non-PASSED at completion;
+strict other-case divergence and all critical/stall/cleanup guards remain unchanged.
+Focused warning/reset fixture, full offline `20261004-025115-a656b4df`, lint and independent
+review pass. No movement, collision, authority or packet cadence changed.
+
+Prepared and started fresh one-seat /32-resident /zero-zombie world
+`AKR_DayOne_Test_20261004_025147_e769fd` on .132:16301. Agent SHA256
+`0122b7cdef662f1acaeaed5fb87e8635e525a4f18a5ac048cdde55b2c637c9de`
+verified against deployed JAR; all57 client mod files match install receipt.
+Client relaunched; user confirmed fresh readiness and run started as event
+`f1c8391d-949f-45f8-a1b1-8f20e1bdcad1.1`. Warning policy exercised natively: sustained
+drift is recorded, chat capped at8, run continues. At background handoff: phase
+`RUNNING`, elapsed 247s, 62 completed outings.
+User: "Leaving it on the background for data acquisition. We will review the progress later."
+Keep existing bounded600s run collecting; automatic cleanup/report remain active. Do not
+start a new case. Human acceptance PENDING. Review latest machine-report.json under
+`/var/home/akr/Documents/Projects/ZomboidDayOne/.tooling/worktrees/pz42.21/artifacts/scenario-tests/20261004-025147-e769fd/encounter-batches/20261004-025348-a9397df8` plus operator-handoff.json.
+Operator process session75976, log `artifacts/street-drift-run.log`. Terminal outcome and
+cleanup must be checked at next review; do not infer success from this mid-run handoff.
+
+## 2026-10-04 — User-requested watched progress check (diagnostic)
+
+The user explicitly requested visual progress despite the pending 32-resident native gates.
+Prepared `AKR_DayOne_Test_20261004_022214_800931`, one seat / 32 residents / zero zombies,
+42.21 ordinary client on .132:16301. Prior watched session had verified cleanup and was
+stopped; current code and companion Lua installed into the isolated session/client cache.
+Client launch warning delivered; user joined and confirmed readiness. Diagnostic street batch
+`20261004-022450-493eb41d` failed during preparation because the 32-Actor STATUS payload
+(16,664 bytes) exceeds RuntimeSocket's shared 16,384-byte request/reply cap. CANCEL was accepted;
+server DebugLog line2117 confirms exact event cleanup/all bodies parked. Saved machine report
+remains unreconciled transport evidence; operator-reconciliation.json records independent native
+cleanup. Server stopped gracefully. User closed the client and authorized relaunch when ready.
+Separate reply cap is now 256 KiB, requests remain 16 KiB, and oversized replies return
+identity-preserving `reply_too_large`. Independent review, Java full fixtures/guard and C++ wire
+checks pass (`20261004-023348-fcf878f5`); its Python stage exposed a missing HELLO constant in
+the new test stub, corrected with all24 pedestrian-tool tests passing afterward. Lint passed.
+Fresh retry world `AKR_DayOne_Test_20261004_023246_0b6bce` started with the fixed agent; client relaunch warned and
+requested. User confirmed fresh readiness; retry event
+`dcd5c0a7-e24d-445a-9ea1-510c22805118.1` failed during SETTLING: slot9 client replica gap
+4.74 tiles exceeded the strict 3-tile/750-ms gate. All32 Actors parked, cleanup VERIFIED,
+resources empty. Larger status reply transport works natively. User had no inspection time;
+this is NOT human acceptance. User authorized changing street diagnostic drift to recorded
+warnings while keeping strict regression/critical guards, then retrying. Server stopped
+cleanly for this update. Scoped client log also records a native VoiceManager
+ConcurrentModificationException; retain it separately rather than attribute it to NPC logic.
+This is diagnostic observation, not release/capacity acceptance. Source checkpoint:
+`artifacts/source-checkpoints/20261004-0223-courtesy-and-fairness.tar.gz` (SHA sidecar alongside).
+
+
+## 2026-10-04 — Courtesy recovery passes; 32-resident throughput remains blocked
+
+Implemented the bounded generation-guarded courtesy mailbox and separate `courtesy`
+headless reproduction. Full offline `20261004-013603-48e12935` and lint passed before
+native warm-up correction. Independent review findings integrated: active-movement
+exclusion (including completion frame), requester interruption, cross-role arbitration,
+exact-request cleanup and duplicate budget accounting. Fourteen launcher tests pass.
+
+First native pair `20261004-013640-1d69a4` failed with zero movement. The native WALK
+transition starts at zero speed; rejecting that stationary sweep repeatedly reset its
+acceleration. A warm-up wait now preserves the transition without moving or skipping any
+subsequent collision check. Reviewed correction passed the native pair
+`20261004-014155-17f5f9` (JAR `29884cd4472c367cd2e31c97f2757e44917a2974b72cf35af27640837528fc41`):
+receiver retained its action, four completed short courtesy steps / 1.800 tiles total,
+both original goals completed, two constructed/reused/parked, zero occupied, restored doors,
+empty courtesy registry. Native pair is not a population or replication qualification.
+
+Sixteen-resident `20261004-014400-9ed2c8` passed two outings per resident, 16 constructed/
+reused/parked and zero occupied; no courtesy movement was needed. JAR
+`dd47f9236aefa2ed103368f49049dfaadd169310e159dd44054e8cbc5496d815`.
+Steady total agent p95/p99 **6.3/7.7 ms**, outside release targets and slower than the prior
+16 run. Inclusive injury mean 1.957 ms/harness tick, native health update 1.890 ms,
+bookkeeping 0.0188 ms, no contacts/per-hit updates; native physiology is the dominant
+measured injury cost. No cadence changes made or justified by this probe.
+
+Thirty-two `20261004-015234-cdc8b3` **failed the unchanged 450-second overall deadline**:
+31 residents completed at least two outings; slot 26 completed one. No per-Actor physical
+stall and no courtesy execution occurred in this run, so it does not itself reproduce or
+qualify the focused fix. All 32 constructed/reused/parked, zero occupied, doors restored,
+empty courtesy registry, headless service stopped. JAR
+`333a271c97cef0f117660f27e7f8c4905f2543d8fd3b18f1086692545579ac9f`.
+Steady agent p95/p99 **9.8/17.5918 ms**; active harness 9.6/15.161788 ms. Overall agent max
+127.698509 ms includes cold work and is not a steady maximum. Injury mean 3.7167 ms, native
+health update 3.5929 ms, bookkeeping 0.0474 ms; no contact/per-hit work. Worker final snapshot:
+0/4 busy, zero queued, 12 chunks/3 MiB cached, zero map errors. Final idle counters do not
+prove absence of earlier queueing. Preserve the throughput failure; do not extend the deadline
+or change physiology cadence to manufacture a pass. New injury probes preserve all calls.
+
+Follow-up inspection: slot26 is a jogger on a long shared-sidewalk outing; its receipt had a
+FOUND route home and recent moving-peer yield reports, not a rejected route. Current logs do
+not isolate the exact delaying edge. Separately, both street callers kept fixed within-group
+priority despite rotating eight-person heavy-work windows. A rotating actual visit order,
+advancing one resident per tick, is implemented to remove that scheduling bias without
+raising the work cap. Original stagger/first-watchdog timing is preserved. The one-candidate
+budget regression covers 4/16/32; full offline `20261004-020955-6d547588` passed. Fair-order native retry `20261004-021036-75b638` failed on a **different active/active
+passage livelock**, not the original route-less peer: slot8/body26 at `(10679.5,9875.376)`
+versus slot0/body18 at `(10679.5,9876.007)`, both executing. Trace oscillates between
+`yield_body:18` and `yield_retreat:18` over about 0.45 tile before `street_actor_stalled:8`.
+No courtesy requests/execution occurred because active traversals are deliberately ineligible.
+31 residents completed >=2 outings; slot26 completed one. All 32 constructed/reused/parked,
+zero occupied, doors restored, empty courtesy registry and headless service stopped.
+JAR `07086c8d820fbaeaaf40e0102ae2cbcfdb2b49fc12f13562c58bdeffd2ef9ae5`.
+Steady agent p95/p99 **8.8/36.913282 ms**. Inclusive injury mean 2.8494 ms, native health
+update 2.7562 ms; no contact/per-hit work. Timing variation does not demonstrate a performance
+improvement. Full offline `20261004-020955-6d547588` and final lint pass. This is a demonstrated scheduling issue, not a proven sole cause of
+slot26's timeout. Normal admission stays four. No client launch or changes to
+the watched or production deployments.
+
+### Next correctness gate
+
+Reproduce the new active/active pair before another population run. Both have live routes;
+do not simply broaden route-less receiver eligibility and let two movement executors act.
+Investigate bounded passage ownership/backoff: retain both durable plans, stop one only at a
+safe native boundary, let the peer clear, and restore its route from the physical position.
+Use exact Actor generations, expiry, interruption and verified cleanup; preserve collision.
+Capture slot/action/route-step and progress in the focused receipt, including the original
+route-less courtesy regression. The current retreat oscillation is a failure, even when bodies
+move small distances. Performance profiling of native health updates is a separate pending
+gate; do not skip or rate-limit physiology without proving its semantics. Watched and two-client
+qualification remain pending. Production, frozen rollback and watched deployment unchanged.
+
+## 2026-10-04 — Independent review and endpoint diagnostics
+
+Full offline `20261004-002328-9221bf06` passed with bounded live endpoint edge capture
+(up to 30 floor observations / 120 directed cardinal edges, plus bounded corrections).
+That edge-capture version was subsequently exercised by the native runs below. The earlier headless world
+`20261004-002040-da9e28` was reconciled (16 parked / zero occupied) and gracefully stopped.
+No watched client or production service was changed.
+
+Independent review identified a reply/cancellation publication race in PlannerTransport and
+search termination on an unavailable neighboring map square despite covered alternatives.
+Both fixes and their regressions passed independent review and the full offline suite
+`20261004-004337-b7513646`; formatting and lint also passed. Home survey also lacked `isFree(false)`
+on intermediate flood-fill squares, allowing reachability through furniture even though the
+selected destination itself was free; seed and intermediate admission now use the same floor
+occupancy constraint as streamed endpoint observations. Native sixteen validation **passed**
+as `20261004-004427-6bb402` (JAR `055ec28b877c7a7dceed36238fa097ef221ee469bb9ae79b98dcb0a76970b4bc`).
+All sixteen completed >=2 outings; cycles `[7,7,7,5,2,2,3,3,3,2,3,4,3,2,3,4]`.
+Doors restored, 16 constructed/reused/parked, zero occupied, no streamed failures.
+Steady enclosing agent p95/p99 **3.4/5.0 ms**; overall agent 3.5/5.5 ms. This misses the
+strict release performance target. Mean injury work 1.031 ms, navigation 0.268 ms,
+perception 0.162 ms and decisions 0.220 ms per harness tick. Twelve chunks loaded,
+3 MiB cache, no map errors, final queued=0. The old corner home is now excluded by
+intermediate furniture occupancy checks. Thirty-two native run `20261004-005342-80ad36` **failed** on Actor27/body41 yielding
+against Actor11/body25 in an interior passage near (10726.24,9880.42)/(10726.80,9880.44).
+This is a physical courtesy/clearance deadlock, not the earlier home-selection failure.
+Three replayable NO_PATH traces also occurred for another resident's short indoor leg;
+the bounded native fallback remained available. All32 constructed/reused/parked, zero
+occupied, doors restored and headless service stopped. Steady added agent p95/p99
+**5.7/7.9 ms**. Mean injury1.919/navigation0.504/perception0.149/decisions0.342 ms per
+harness tick. No32 qualification or watched advancement. Keep normal admission four.
+Further profiling must split native BodyDamage.Update from injury bookkeeping/LOS;
+contact-only duplicate health updates cannot explain this no-contact baseline. Do not
+skip physiology or disable collision to obtain a pass.
+Failure traces are enabled only in the headless launcher, with exact request/result protobufs
+and cached edge reasons; synchronous failure logging can add diagnostic cost.
+Source checkpoint: `artifacts/source-checkpoints/20261004-004451-streaming-reviewed.tar.gz`
+(SHA256 `eaa9a04f599f742cb57c6114ea6bae7f9f30b81df45d92b23b91a1d2f480cc95`).
+
+## 2026-10-04 — Map parity and live-floor correction
+
+The yielding correction cleared the earlier jam, but `20261003-234913-cf72db` later
+failed on a return-home route; cleanup parked sixteen/zero occupied. Component mean per
+harness tick: injury 0.938 ms, navigation 0.535 ms, perception 0.125 ms, decisions 0.209 ms.
+The inclusive injury adapter is the largest measured component; these older probes do not
+separate BodyDamage.Update from bookkeeping/contact. No simulation skipping was added.
+
+Exact installed IsoWorld inspection exposed missing implicit wall collision conversion in
+our offline baker (`WallN`, `WallNW`, transparent variants, tall fences and unbreakable windows).
+Corrected and regression-tested it. `20261004-000019-5de681` then passed four residents,
+all repeated outings and cleanup; enclosing steady agent tick p95/p99 **1.3/2.5 ms**.
+
+A static 32-home endpoint audit found furniture-enclosed or originally occupied squares.
+Native street setup now selects entrance-connected home/indoor components and owns/restores
+interior as well as exterior doors. Its bounded connectivity survey processes one house per
+tick. Floor occupancy still differs between the original map and fresh native world; static
+connectivity alone is not ground truth. Run `20261004-000710-2cd49d` reproduced that gap
+on resident 13's return home, parked all sixteen, and measured total steady p95/p99 3.2/4.9 ms.
+The misleading one-tile fallback FOUND result is now rejected when the real goal differs.
+
+Added up to thirty incrementally captured native floor observations around source/destination
+to each streamed query (wire max32), retaining baked directional boundaries and final native
+edge checks. A blocked destination now fails before expanding the map. Shared adapter charging
+also includes incremental perception and local geometry capture; each native page/edge is an
+unpreemptible unit, so the configured budget is cooperative rather than a hard real-time bound.
+Reply application/dispatch runs before background scans. Physical/injury updates continue.
+
+Full offline `20261004-001157-57cbe4cb` passed all layers. The subsequent destination early-exit
+worker tests passed during bundle creation. Native sixteen runs **`20261004-001407-48e549`** and **`20261004-002040-da9e28`**
+failed on the same return-home goal (10707,9876), with unsupported LOW_FENCE fallback
+and streamed search exhaustion. Both parked 16/16, zero occupied. The latter measured
+steady street harness p95/p99 3.3/6.2 ms. No 32-resident advancement or client launch yet.
+Normal population admission remains four. The code/data changes are not capacity qualification.
+
+## 2026-10-04 — Streamed pedestrian navigation, native qualification in progress
+
+Accepted contract: [PLAN_StreamingNavigation.md](../../PLAN_StreamingNavigation.md).
+The isolated 42.21 worktree now has a bounded asynchronous C++ map store, original-map
+pedestrian baker (24 Muldraugh chunks), resumable eight-way A*, independent IPC results,
+progress/cancellation, four default workers (1..8), incremental native route validation,
+and configurable-depth speculative routes through the existing preparation cache.
+Exact pinned IsoWorld inspection confirmed that `.patch.tiles` amends existing sprite
+properties; the baker preserves collision/floor flags when applying footstep patches.
+Private evidence: `artifacts/decompiled/e1a69eb743ed/`, not distributable game source.
+
+Code-only report `20261003-231410-475de099` passed Python/Lua, Java unit/integration/hooks,
+C++ map/search/core and real IPC tests. A held navigation query did not block an independent
+plan or receipt. The 2/4/6/8-worker 32-query measurements are in
+`artifacts/streaming-wire/report.json`; these are detached solver/IPC costs, not game FPS.
+Previous failed reports are retained. One fixture exposed erasure of a completed reply on
+socket EOF; completed same-epoch replies now survive reconnect for guarded application.
+
+First streamed native street run `20261003-231533-935785` failed on physical congestion
+between residents 2/3, not map I/O or solver starvation. Worker routes executed, but two
+bodies repeatedly yielded near (10752,9881). Cycles [1,0,0,0]; four constructed/reused/parked,
+zero occupied, cleanup verified. Steady street harness p95/p99 3.3/6.9 ms does not meet
+release targets and excludes additional engine work outside that harness scope. Agent
+SHA `e72d55e12dd237583f9a011c24ce795ac26c2ce28b93e22a557701721a579596`.
+Bounded stable-ID retreat through native clearance passed in `20261003-232152-16215d`:
+cycles [5,2,2,2], four parked/zero occupied, active harness p95/p99 1.2/2.5 ms.
+
+Inspection then found `prepareTick` had no caller. Connected guarded speculative work to
+accepted decisions and made rejected prefixes terminal even when carrying detailed reasons.
+Fresh native four-resident run `20261003-233145-6ef49b` passed cycles [5,2,2,2],
+27 preparation hits [11,7,4,5], four parked/zero occupied. Active harness p95/p99
+1.2/2.7 ms; not a release soak or total engine cost. Agent SHA
+`833bcde6e55b59fe5d50f5b052f46682e5ea73cf455b8c1583d1028721dba3f6`.
+
+Code-only report `20261003-233539-1b73fe0d` passed all layers after adding bounded,
+incremental outbound IPC writes, queue/validation deadlines and repeated equivalent
+routine-path failure suppression. Failure suppression retains the goal and resets for a
+new leg/generation, changed origin or explicit geometry revision; ambient geometry-event
+coverage remains a limitation. Threat escape is not suppressed. Added outbound backpressure,
+frame capacity and pure Lua retry/recovery regressions. Worker launch reads bounded
+`npc.navigation.workers/cache_mb/io_threads` properties and rejects a map baked for another
+installed game JAR. Private bundles retain only the active map generation; distributions omit it.
+
+Sixteen-resident run `20261003-233843-786f61` failed on a physical doorway jam:
+Actor 10 near (10752.9,9881.1) and Actor 14 near (10752.5,9881.5). All sixteen parked,
+zero occupied. Enclosing steady agent tick p95/p99 5.0/6.9 ms exceeds release targets;
+these counters exclude native engine work outside this injected tick. A shorter diagonal
+retreat fan alone did not fix the jam: `20261003-234454-ba659b` failed and again parked
+all sixteen. The priority loser could be pinned, while the other participant was forbidden
+to yield. After sustained native no-progress, either participant may now attempt a swept,
+geometry-checked retreat. Run `20261003-234913-cf72db` is in progress; the previously
+stuck Actor has reached the street, but full two-outing/cleanup gates are not yet accepted.
+
+Offline suite `20261003-234735-1f5e4df3` passed all layers. Subsequent worker-only report
+`20261003-235116-214d629e` passed active-load promotion over queued read-ahead.
+Worker/cache snapshot metrics now flow from receipt responses to diagnostics and the native
+report. Read them as last-receipt snapshots, not continuously sampled utilization.
+No client launch yet.
+
+The earlier sixteen-resident run `20261003-221121-4bf761` finished FAILED with all sixteen
+parked/zero occupied. Its repeated native/fallback requests do not demonstrate legitimate
+sixty-second planning work. The older "revised stage is running" statement below is historical.
+Normal admission remains four; watched street and two-client qualification remain pending.
+A source checkpoint before streaming edits is retained in `artifacts/source-checkpoints/`.
+
+## 2026-10-03 — Street population implementation, native gates pending
+
+Implemented opt-in 32-resident street routines, repeated six-step outing goals with per-leg
+gait/waits, bounded survey, explicit capacity limits, fair expensive-work scheduling and
+4/16/32 headless stages. See [[Street Population Stress]]. Code-only offline suite passed
+339 Python/Lua tests plus Java fixtures/compatibility and C++ planner/wire tests in
+`artifacts/runtime-tests/20261003-211851-44188aee/`.
+
+Native survey found eight frontage houses. First four-resident run
+`20261003-212112-d75eb1` failed on unsupported PZArrayList iteration before body creation;
+indexed access fixed. Second run `20261003-212348-384206` stalled two adjacent residents
+and failed door restoration: four bodies remain recorded occupied, zero parked.
+The stopped disposable world and `ownership-quarantine.json` are retained; cleanup is not
+qualified. Exact IsoDoor inspection in private artifacts `decompiled/e1a69eb743ed` confirmed
+that setLockedByKey also changes the ordinary lock, requiring restoration of that flag last.
+Fresh run `20261003-213539-522357` verified cleanup (four parked, zero occupied), but
+failed progress with completed outing counts [0,0,2,2]. Work p95/p99 6.3/179.213 ms includes
+cold setup; capacity release targets are not met. The next run restricts indoor destinations
+to living-room space and uses the shared thirty-second physical-progress guard. Additional
+341 Python/Lua tests and lint pass; new Java watchdog fixtures passed in its build.
+Further four-resident runs `20261003-214225-e76808` and `20261003-214539-8de682`
+failed the new guard on fenced outdoor waypoints; both verified cleanup (four parked, zero
+occupied). Yard destinations now use a real exterior door, and southern walking goals moved
+from Y9865 onto the clear verge Y9864. Read-only original-map surface evidence is retained in
+`artifacts/street-surface-inspection.json`; unsupported fence traversal is still rejected.
+The next fresh run is `20261003-214914-d0a833`.
+Run `20261003-214914-d0a833` still failed the jogger's return route, with cleanup verified.
+Original-map investigation located the garden gate seventeen tiles from the stopped resident;
+the sixteen-tile ground-only fallback could not reach it. Stress profiles now use a configurable
+24-tile radius, with unchanged node/expansion limits and normal default sixteen. A detached
+17-tile gate regression was added. Full offline tests passed in `20261003-215427-ce190c79`;
+the added gate fixture is included in the next native build. Steady harness-update timings are
+now separate from cold setup. The next four-resident validation is running.
+Executable-edge filtering now applies while capturing the native ground-only fallback,
+so intermediate destinations are discovered only through WALK/DOOR edges. Native four-resident
+run `20261003-220057-8d51c6`, agent SHA
+`8f016529997ac1518a1724213f9fdac66e6652ca3cd1d417271ccb29783e36d7`, passed:
+cycles [5,2,2,2], four constructed/parked, zero occupied, doors restored.
+Steady harness-update p95/p99 5.7/9.5 ms exceeds release targets; this qualifies only native
+functional behavior at four, not capacity release, client presentation or multiplayer.
+Headless stages now allow 450 seconds of actual outing execution, with the unchanged 30-second
+stationary-progress guard; repeated natural detours approached the old 300-second ceiling.
+First 16-resident run `20261003-220731-37fc2e` failed the thirty-second guard during
+fallback preparation, but verified all sixteen parked/zero occupied. Headless starts now
+match watched staggering. The stress guard is configurable, default sixty seconds, while
+normal sessions remain thirty. The revised sixteen-resident stage is running. No 32 gate or watched street run has passed. No client launched.
+
+
+## 2026-10-03 — Plan-driven navigation watched batch (human verdict pending)
+
+Source `4a0dc1c` deployed into fresh disposable world
+`AKR_DayOne_Test_20261003_203124_6e004f`, epoch
+`44b3724f-2e93-4fe5-a712-ee6c2075d40b`, one ordinary 42.21 client.
+User supplied fresh readiness. Automatic placement/protection and established watched
+setup were applied. Comparison batch `20261003-203519-91fef86a` and house batch
+`20261003-203632-c56bd952` completed: STRIDE_COMPARE (two Actors), HOUSE_ROUTINE
+(one), HOUSE_BLOCKED (one), HOUSE_ROUTINE (four). All four machine outcomes PASSED,
+cleanup VERIFIED with empty resource ledgers; zero new client error lines in both
+case-scoped reports. Evidence is under
+`artifacts/scenario-tests/20261003-203124-6e004f/encounter-batches/`.
+Human visual/audio and updated debug UI verdict requested, still pending.
+This does not qualify two-client replication or population capacity.
 
 ## Plan-driven travel implemented and native-verified (2026-10-03)
 

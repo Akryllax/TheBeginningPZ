@@ -56,10 +56,13 @@ correction. Routes are straight segments between tile centres; a blocked segment
 `[AKRActorSample]`, `[AKRActorSkip]` and `[AKRActorFear]` in the client DebugLog align with the
 server's `wallMs` samples.
 
-`./dayone pedestrian-test-join` closes and relaunches the local client into this world. It
-needs the developer-only `AKRDevConnect` mod enabled at the main menu, and a saved account
-for the server in the stock server list. It then sends one synthetic click to pass
-"Click to Start". Never add `AKRDevConnect` to a server mod list.
+`./dayone pedestrian-test-join` launches the pinned local client into this world only when
+explicitly invoked. It refuses if any game client is already running and never closes one.
+It needs the developer-only `AKRDevConnect` mod enabled at the main menu, and a saved account
+for the server in the stock server list. Click "Click to Start" manually; the command sends
+no synthetic desktop input and keeps waiting for the connection. Private launch logs and
+process/session identity are recorded under the disposable test. Never add `AKRDevConnect`
+to a server mod list.
 
 ## First observed test
 

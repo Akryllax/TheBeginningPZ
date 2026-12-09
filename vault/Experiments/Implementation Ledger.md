@@ -1,10 +1,62 @@
 ---
 type: experiment-ledger
 status: first-week-implementation-in-progress
-updated: 2026-09-30
+updated: 2026-10-04
 ---
 
 # Implementation ledger
+
+## 2026-10-04 — Courtesy mailbox and focused native recovery
+
+- Added a 32-slot, absolute-expiry courtesy mailbox tied to full Actor tokens and requester
+  route/action/step. Receivers execute their own native WALK; ordinary movement is excluded
+  during courtesy, including its completion frame. Threat/reaction/combat cancels before
+  light-tick return. No geometry/collision bypass or persistent-goal replacement.
+- Detached expiry, stale assignment, arbitration, cross-role and capacity coverage added.
+  Offline `20261004-013603-48e12935` and lint passed after a missing fixture lookup accessor
+  was corrected. Independent review findings integrated.
+- Focused native `20261004-013640-1d69a4` failed: 568 accepted requests, zero displacement;
+  2 constructed/reused/parked, zero occupied, door and courtesy cleanup confirmed. The
+  zero-speed start of native WALK was rejected by swept clearance before acceleration could
+  progress. Added a zero-step warm-up wait (collision checks unchanged) and bounded early
+  failure/diagnostics for repeated unsuccessful attempts. Retry `20261004-014155-17f5f9`
+  passed: same action retained, four courtesy steps / 1.800 tiles, both goals completed,
+  2/2 parked, zero occupied, empty courtesy registry and restored doors.
+- Updated 16 run `20261004-014400-9ed2c8` passed, cycles [7,7,7,6,3,2,3,3,3,2,3,4,3,2,3,4],
+  16 parked/zero occupied, no courtesy needed. Steady agent p95/p99 6.3/7.7 ms (not qualified).
+  Mean inclusive injury 1.957 ms/harness tick; native update 1.890 ms, bookkeeping 0.0188 ms,
+  zero contacts/per-hit updates. Do not rate-limit physiology without separate semantics work.
+- Thirty-two `20261004-015234-cdc8b3` failed the 450-second overall deadline: 31 residents
+  completed >=2 outings, slot26 only one. No physical stall/courtesy execution in this run;
+  32 parked/zero occupied, doors restored, courtesy registry empty and service stopped.
+  Steady agent p95/p99 9.8/17.5918 ms; native health update mean 3.5929 ms inside 3.7167 ms
+  inclusive injury cost. No performance or 32-person functional pass; deadline preserved.
+- Corrected fixed within-group scheduling priority in headless and watched street callers:
+  actual visitation order now rotates by one resident/tick; first eight get heavy eligibility.
+  Pre-admission stagger/watchdog semantics unchanged. Detached adversarial-budget regression
+  covers 4/16/32; independent review and offline `20261004-020955-6d547588` passed.
+  Native fair-order retry `20261004-021036-75b638` failed on slot8 versus slot0 active/active
+  passage oscillation (`yield_body`/`yield_retreat`), not route-less courtesy. 31/32 completed
+  two outings; 32 parked/zero occupied, doors restored and empty courtesy registry. Steady
+  agent p95/p99 8.8/36.913282 ms; health-update mean 2.7562 ms. Keep 32 and performance
+  unqualified; next reproduce active passage ownership without overlapping movement owners. Slot26's prior trace also shows moving-peer congestion;
+  scheduling is not established as the sole cause of its missed deadline.
+- Injury probes now separate unchanged native health updates from bookkeeping, contact,
+  reach and LOS. The failed pair measured 0.384 ms native health update inside the 0.430 ms
+  inclusive injury mean per harness tick; this is a two-Actor failed fixture, not a population
+  performance qualification.
+
+## 2026-10-04 — Streaming integration and congestion qualification
+
+- Found and fixed the missing prefetch update-loop call. Four residents consumed 27 prepared
+  legs, completed cycles [5,2,2,2] and parked all bodies in `20261003-233145-6ef49b`.
+- Bounded IPC outbound pumping now continues receiving under write backpressure. Queue and
+  native-validation progress deadlines, routine retry suppression/recovery and launcher bounds
+  have regression coverage. Offline `20261003-234735-1f5e4df3` passed all layers.
+- Sixteen-resident receipts `20261003-233843-786f61` and `20261003-234454-ba659b` failed
+  on physical congestion and verified cleanup of 16/16. First total steady agent tick p95/p99
+  5.0/6.9 ms. No performance-release claim. Native emergency yielding is being tested in
+  `20261003-234913-cf72db`; no watched client launched.
 
 ## Plan-driven WALK/RUN comparison (2026-10-03)
 
@@ -2592,3 +2644,202 @@ constructed bodies, six assignments, four parked. Case-scoped and batch client l
 recorded zero ERROR/Exception lines. Reports and samples are beneath that world's
 `encounter-batches/20261002-120523-301140ef/`. One ordinary 42.21 client; visual feedback
 requested and still pending. Do not infer presentation or two-client acceptance.
+
+## 2026-10-03 — Plan-driven navigation watched batch (human verdict pending)
+
+Source `4a0dc1c` deployed into fresh disposable world
+`AKR_DayOne_Test_20261003_203124_6e004f`, epoch
+`44b3724f-2e93-4fe5-a712-ee6c2075d40b`, one ordinary 42.21 client.
+User supplied fresh readiness. Automatic placement/protection and established watched
+setup were applied. Comparison batch `20261003-203519-91fef86a` and house batch
+`20261003-203632-c56bd952` completed: STRIDE_COMPARE (two Actors), HOUSE_ROUTINE
+(one), HOUSE_BLOCKED (one), HOUSE_ROUTINE (four). All four machine outcomes PASSED,
+cleanup VERIFIED with empty resource ledgers; zero new client error lines in both
+case-scoped reports. Evidence is under
+`artifacts/scenario-tests/20261003-203124-6e004f/encounter-batches/`.
+Human visual/audio and updated debug UI verdict requested, still pending.
+This does not qualify two-client replication or population capacity.
+
+
+## 2026-10-03 — Street routines and capacity gates
+
+Added optional six-milestone outing protocol and planner/fallback support, native street survey,
+32-cap disposable profile, eight-slot fair planning rotation, repeated outing controller wiring,
+client diagnostics capacity and headless 4/16/32 stages. Normal admission remains four.
+Offline 339-test suite passed; native four-resident failures and retained ownership are recorded
+in Current State. Exact IsoDoor setter interaction corrected without weakening verification.
+Watched/capacity/multiplayer acceptance remains pending.
+
+## 2026-10-04 — Streamed navigation implementation
+
+See [[Design/Streamed Navigation]] and Current State. Code-only report
+`20261003-231410-475de099` passed. First native four-resident streamed run
+`20261003-231533-935785` failed physical resident congestion with verified four-body cleanup;
+this is not a completed street gate. Retry `20261003-232152-16215d` tests bounded retreat.
+Preserved the original uncommitted street work, earlier ownership quarantines and frozen
+42.20 rollback. No production/watched server restart or client launch.
+
+## 2026-10-04 — Streamed navigation review and native sixteen pass
+
+Independent Luna implementation/evidence audits and Astra review found and fixed cancellation
+publication races, premature A* failure beside unavailable map cells, and fixture connectivity
+through furniture. Endpoint floor/edge overrides remain bounded and final native validation
+remains authoritative. Debug traces are headless opt-in, replayable protobufs, no failure-time
+native scan. Source checkpoint: `20261004-004451-streaming-reviewed.tar.gz`.
+
+Formatting/lint and full offline `20261004-004337-b7513646` passed. Native
+`20261004-004427-6bb402` passed sixteen residents with >=2 outings each, exact door restoration,
+16 parked/zero occupied. Steady added agent tick p95/p99 3.4/5.0 ms remains over release
+criteria. Native body injury work is preserved and measured; normal live admission stays four.
+No client launch, production change, or multiplayer qualification.
+
+Native32 `20261004-005342-80ad36` failed on the interior two-body yielding deadlock
+(Actor27/body41 and Actor11/body25), not missing streamed return-home geometry. Cleanup
+parked32/zerooccupied and restored doors, with no retained-resource error. Steady added
+agent p95/p99 5.7/7.9ms; no release/crowd qualification. Preserve the failure and its
+query traces. Next: bounded cooperative yielding plus detailed injury-adapter profiling,
+without bypassing native collision, weakening cleanup or skipping health simulation.
+
+
+### 2026-10-04 — Diagnostic street replica warnings
+
+User-authorized STREET_ROUTINE-only warning policy replaces immediate drift abort, retaining
+non-PASSED outcome and bounded chat (8 messages, 10-second interval). Critical guards and
+strict other-case checks unchanged. Full offline `20261004-025115-a656b4df`, lint and
+independent review passed. Fresh world `20261004-025147-e769fd` awaits client readiness;
+live observation remains pending. Prior settling failure and verified32-body cleanup retained.
+
+
+### 2026-10-04 — Diagnostic street run ended; requested shutdown
+
+Run `20261004-025348-a9397df8`, world `20261004-025147-e769fd`, event
+`f1c8391d-949f-45f8-a1b1-8f20e1bdcad1.1` ended FAILED on
+`street_actor_stalled:8` after381 active seconds and100 completed outings.
+Drift warning policy worked:166 episodes recorded, chat capped at8; drift no longer
+aborted inspection. All32 Actors parked; cleanup VERIFIED; resource ledger empty.
+Machine report preserved in the run's encounter-batches directory. User left the test
+in background and deferred review; human visual acceptance remains PENDING.
+User requested closing client and test session after completion. Graceful client exit and disposable server/planner shutdown completed. Verified no
+ProjectZomboid64 client process and no running project containers. Scoped client log:
+zero new error lines. Street tick p95/p99:4.5/6.3ms, still outside release targets.
+
+
+## 2026-10-18 — Watched street review interrupted on stale client reports
+
+User confirmed readiness. Event `feecbd05-41bf-41f7-b997-539d1852790a.1` ran456 active seconds,119 outings,
+then FAILED `observer_report_stale`. No street_actor_stalled failure this run.
+All32 Actors parked, cleanup VERIFIED, resource ledger empty.169 sustained drift episodes,
+8 bounded announcements. Street tick p95/p99 6.7/9.1ms.
+Evidence: `/var/home/akr/Documents/Projects/ZomboidDayOne/.tooling/worktrees/pz42.21/artifacts/scenario-tests/20261018-194118-7a9569/encounter-batches/20261018-194308-e7679c8b`. Human review reported doorway blockage, obstacle divergence, missing reasons/rejections,
+street idling and a client freeze. User explicitly did not pause or switch windows.
+No acceptance; server stopped cleanly for implementation.
+
+
+## 2026-10-18 — Street stabilization, code and native evidence
+
+Implemented the accepted [[Street Navigation and Activities]] design in the isolated42.21
+worktree: rejection/failed-edge feedback, native prop and corridor clearance, passage
+ownership, safe home stops, exact native furniture REST, guarded whole-plan speculation,
+bounded cleanup/durable asynchronous snapshots, and update/relevance measurements.
+Independent reviews caught/fixed early speculative permit release, fractional plan fields,
+failed-disposal retries, repeated urgent stop packets, mixed-object property masking and
+corner-crossing prediction gaps. No client launched; no production .160 changes.
+
+370 Python checks and C++ component/wire tests pass; Java unit, installed native import and
+all pinned premain hook checks pass. Corrected native REST run `20261018-211027-a822fd`
+passes exact seat entry/recovery/exit and same-body reuse. House run
+`20261018-211950-57111b` passes six routines, blocked exit, four independent residents,
+courtesy recovery and final cleanup, fixture work p95/p99=1.6/2.4ms.
+
+Navigation fixture failures are preserved. `20261018-211237-9947db` was UNAVAILABLE from
+infrequent loading interest; fixed. Later runs exposed non-diagnostic local fallback and
+harness resident reuse mistakes. Goal-aware bounded capture now avoids exhausting the
+whole neighborhood for a nearby known goal; clipped prefixes retain a full-capture retry.
+`20261018-212956-14605e` proves a 6.79-tile detour around stock lamp
+`lighting_outdoor_01_16` at10737,9855 versus direct6, exact goal arrival. After correcting
+fixture identities, `20261018-213143-5cf388` repeats that pass but fails active/active
+opposing-door clearance on real exterior door10754,9833. No door/crowd qualification is
+claimed from this partial pass. Refining lateral yielding and full-body passage leases;
+low-count street/prefetch native evidence remains pending.
+
+
+## 2026-10-19 — Street stabilization integration checkpoint
+
+Four-resident native run `20261018-215152-a12a82` PASSED15 outings with four engine bodies,
+15 successor-plan promotions, all four parked and occupied0. Steady resident work p95/p99
+3.7/4.9ms (release p95 target unmet). Python373 tests pass. Native REST corrected run
+`20261018-211027-a822fd` and house run `20261018-211950-57111b` pass their functional gates.
+Navigation `20261018-215940-7fe662` repeats lamp-detour success but fails simultaneous final
+pose validation after idle courtesy displacement. Review requires per-Actor physical goal
+attainment plus observed exact doorway crossings, and fixes short axial courtesy and
+premature return. Retain failed result; rerun latest source. No watched or two-client claim.
+
+Injected partial-setup cleanup gate `20261018-220917-12c58b` PASSED with four constructed
+and four parked bodies, occupied0, courtesy pending/active0. The expected setup failure
+is recognized only after verified reconciliation; arbitrary failures remain failures.
+
+Final navigation run `20261018-221104-55f28e` PASSED static lamp detour and opposing-door
+qualification. Each own goal arrival latched at distance0; both actual directional body
+segments crossed the exact doorway opening at10754.5,9833. Courtesy work settled, occupied0.
+Long indirect doorway recovery (15.95/6.59tiles) remains a quality/performance limitation,
+not natural-behavior acceptance. Native work p95=3.6ms, cold maximum179.19ms.
+
+Final-source native REST `20261018-221347-2b26bc` PASSED exact furniture entry, bounded
+seated recovery0.400884→0.452903, confirmed exit, seat release and same-body replacement
+walk. One constructed body, two assignments/reuses, one parked, occupied0.
+
+Final-source household regression `20261018-221605-4eb156` PASSED six routines, one
+blocked-exit recovery, four independent residents, verified courtesy and occupied0.
+Constructed four bodies; house work p95/p99=3.1/5.4ms, not release-performance acceptance.
+
+Final coherent offline suite `artifacts/runtime-tests/20261018-221924-dc0d8bb3/report.md`
+PASSED:373 Python components, all Java fixtures/native imports/pinned hooks/build guards,
+and C++ components/wire. No client launched. Preserve normal admission4 and defer watched
+acceptance,32 capacity, freeze resolution and two-client parity. Save a local source
+checkpoint under artifacts/checkpoints; no commit/push or production deployment.
+
+## 2026-10-19 — Watched stabilization harness
+
+Added explicit native furniture REST progress and four-resident watched street admission,
+plus the four-case stabilization CLI batch and16 focused tooling tests. Reviewer fixes cover
+visibility-stage acknowledgment, spectator relocation hold release, native seated recovery
+baseline and correct mixed-role slot mapping. Offline suite `20261018-223046-c5a539ae` and
+final Java integration rebuild `20261018-223140-f277077f` passed; lint passed. Tightened
+headless static-obstacle receipt validation (24 headless tooling tests passed).
+Fresh watched world `20261018-223154-e4ce83` READY, one spectator, client launch requested;
+no visual acceptance or case submission yet. See Current State for the pending batch.
+
+## 2026-10-19 — Review corrections, client launch isolation
+
+Fixed early REST approach stop using the production exact-pose gate, Lua movement/cancellation
+handoff, and unsafe courtesy lookahead using full post-step static/dynamic corridor validation.
+Added regression coverage for diagonal seating approach, stop/entry order, interrupted approach,
+peer-in-prediction collision, short final target and stale prediction reset. Street announcement
+now reflects configured duration. Client join refuses existing clients, uses a per-cache startup
+lock and private launch logs/identity, fails promptly on exit/stale identity, and sends no desktop
+input; Click to Start is manual. Nine mocked launcher tests pass.
+
+Reports: `20261018-233005-bcdee37b` (389 Python + Java unit/component PASS),
+`20261018-232745-b85b5a49` (pinned Java/native hooks integration PASS); lint/diff PASS.
+No new worker build, native/watched session, deployment, or client/server interaction. Prepared
+world remains on the older agent. Review found no remaining material issue; visual/performance
+and two-client acceptance remain pending. User's launch stop remains in force.
+
+## 2026-10-19 — Visual stabilization resumed
+
+User authorized launch. Fixed encounter join wrapper to retry readiness handshake only;
+launch errors now propagate without automatic retry (nine focused stabilization tests PASS,
+including two launch-error variants). Fresh one-seat world `20261019-000625-d81c2b` prepared
+with fixed agent fb867ff2… and57 verified server/client files; join requested once after warning.
+Manual Click to Start; awaiting fresh readiness, no cases submitted or acceptance yet.
+
+## 2026-10-19 — Watched stabilization seating failure
+
+Batch `20261019-001227-0a093a4d` completed all four machine cases; four bodies/ten assignments,
+all parked, verified cleanup and empty ownership. Street11 outings; street p95/p99=1.0/1.5ms,
+event1.1/1.6ms, max8.42ms. Client ERROR/Exception0, null-object WARN964, OnTick maxgap69ms.
+Human reported standing/clipping on chair with no sitting animation; only walking/running
+visible. Recorded verbatim failed feedback. Ten case1 native-rest samples show server
+PlayerSitOnFurnitureState versus visible client IdleState/idle. Visual seating remains failed
+despite native recovery/exit/home pass. Investigating State packet and Actor presentation;
+no automatic rerun/restart. See Current State and scoped artifacts.

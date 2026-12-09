@@ -20,9 +20,12 @@ pedestrian feasibility milestone. Use [[Experiments/Implementation Ledger]] for 
 
 ## Design
 
+- [[Design/Street Navigation and Activities]] — Oct18 review fixes, native REST, spare-capacity successor plans and qualification gates.
+
 - [Native traversal action executors](../TASK_Actor_Native_Traversal.md) — pending fence/window/wall/stair integration; unsupported paths stay rejected.
 
 - [[Design/Civilian Pool and Navigation]] — pool, civilian FSM, bounded A*, partial headless evidence and traversal stop gate.
+- [[Design/Street Population Stress]] — opt-in 32-resident frontage routines, capacity stages and retained failure evidence.
 - [[Design/Civilian Defense and Death]] — flee/defend policy, native corpse reuse evidence, and the open attack/contact gate.
 
 - [[Design/NPC First Slice]] — accepted experiment-first ordering, population ownership and crowd gates.
@@ -77,3 +80,5 @@ The vault contains no credentials. Dependency source belongs in project `referen
 - [[Design/Resident Plans and Locomotion]] — durable goals, worker routine, navigation and native WALK/RUN.
 
 - Compatibility migration: `TASK_42_21_Compatibility_Migration.md` and `compatibility/README.md` at the source root.
+
+- [[Design/Streamed Navigation]] — bounded streamed C++ pedestrian routing and pending street qualification.

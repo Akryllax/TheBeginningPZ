@@ -1,7 +1,7 @@
 ---
 type: runbook
 status: maintained
-updated: 2026-09-28
+updated: 2026-10-19
 ---
 
 # Watched testing
@@ -23,6 +23,14 @@ account world names. Preserve the source database and unrelated-world rows.
 Use the existing create/start/join commands listed in [[Operations]]. Runtime cases use
 submit/status/cancel on the existing private socket; no repeated restart for unchanged
 code. Never run a legacy startup harness and a runtime Actor case concurrently.
+
+`pedestrian-test-join` launches the pinned client only when explicitly invoked. It refuses
+if any existing desktop game client or another join using the same cache is detected; it
+never closes a client. Each launch records its process/session identity, project, cache,
+world and private stdout/stderr logs under that disposable test's `client-launches`
+directory. The command fails as soon as the launched process exits and does not retry or
+relaunch. Click **Click to Start** manually in the newly launched client; the command sends
+no synthetic desktop input and continues waiting for the server connection.
 
 ## Observation
 
@@ -97,3 +105,35 @@ full multi-view coverage and collection animation remain separate acceptance gat
 **Not yet watched-qualified.** Warn before launching the client. Do not bypass a prior
 CLEANUP_BLOCKED session or overwrite its evidence to run this batch. The interrupted
 42.21 defense case from 20261002-110238-81acc69b still retains its death resources.
+
+## Civilian stabilization check
+
+After the deployed candidate includes `FURNITURE_REST` and four-Actor `STREET_ROUTINE`,
+prepare one ordinary encounter runtime and run this fixed sequence after the spectator is
+ready:
+
+```sh
+./dayone civilian-combat encounter-create
+./dayone civilian-combat start
+./dayone civilian-combat join
+./dayone civilian-combat run stabilization
+```
+
+The sequence submits exactly four cases in order: one `FURNITURE_REST` Actor (300-second
+case timeout), one `HOUSE_BLOCKED` Actor, four `HOUSE_ROUTINE` Actors, then four
+`STREET_ROUTINE` Actors with a 180-second active timeout. It assigns ten Actor slots in all
+and requests zero zombie hunters in every case. Cases reuse the same runtime after verified
+cleanup; the normal four-slot encounter profile is sufficient. Inspect each case result and
+cleanup in the batch report before accepting later cases.
+
+The focused commands are `run rest` and
+`run street --actors 4 --duration 180`. Street duration retains its existing 60–1200-second
+bound, with a 600-second default. `run street --actors 32` is restricted to a world made by
+`street-create`; omitting `--actors` preserves the legacy 32-Actor default and therefore also
+requires that dedicated profile. Four-Actor street runs use `encounter-create` and do not
+enable the 32-Actor stress capacity. Keep the startup spectator default at one.
+
+These cases provide ordinary-client evidence for the specified resident routines. The
+controlled furniture/prop and opposing-native-user fixtures remain headless checks. A visible
+street scene or a general resident visibility report does not prove interaction with a
+particular collider, so do not report this sequence as full collider or multiplayer coverage.
