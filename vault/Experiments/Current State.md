@@ -1,10 +1,34 @@
 ---
 type: handoff
-status: street-stabilization-seating-visual-failed
-updated: 2026-10-19
+status: recovery-seating-fix-awaiting-watched-check
+updated: 2026-12-09
 ---
 
 # Current state
+
+## 2026-12-09 — Recovery: work secured, single host, seating entry event sent
+
+Project resumed after the `.160` host was lost; see
+[[../Decisions/0007 Single Host After Production Loss]]. The interrupted 2026-10-19 work is
+committed and pushed on `pz/42.21.x`. The only build break was the unfinished
+`RestPresentationFixture` entry point; lint and all three offline layers pass again.
+
+Seating diagnosis confirmed from the stock code: `StatePacket.setData` copies the body's
+pending action events and the receiving client replays them in `apply()`. The stock client
+enters `sitonfurniture` only on `EventSitOnFurniture` (`ISRestAction`, `to_sitonfurniture.xml`).
+Our server body changed state directly, so the event list was empty and replicas stayed idle.
+`NativeResidentRest.enterNativeState` now reports that event before the Enter packet and
+clears it afterwards, because pooled bodies skip the stock action-context update and the Exit
+packet would otherwise replay it. Stand-up relies on the stock `isMoving`/`forceGetUp`
+transitions and has no dedicated packet.
+
+Headless `civilian-headless rest` passed (`20261209-094637-9f3dfc`): two assignments on one
+constructed body, seated, endurance 0.4009→0.4529, seat released, zero occupied. This does not
+establish presentation. **Visible sitting, a visible stand-up when the resident stays idle
+afterwards, and collection animations remain unverified** until a watched one-client run.
+No client was launched during recovery.
+
+Next: watched REST check on request, tag the 42.21 baseline, then the 42.22.2 port.
 
 ## 2026-10-19 — Watched stabilization: machine pass, seating visual FAILED
 

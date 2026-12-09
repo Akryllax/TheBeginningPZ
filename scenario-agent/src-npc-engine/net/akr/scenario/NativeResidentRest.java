@@ -31,6 +31,9 @@ final class NativeResidentRest {
   /** Immutable native furniture approach data; constructing it does not reserve the seat. */
   record SeatApproach(float x, float y, float z, IsoDirections direction, String side) {}
 
+  /** Stock action event that moves a player from idle or movement into sitting. */
+  private static final String SIT_EVENT = "EventSitOnFurniture";
+
   private static final ResidentSeatReservations<IsoObject> reservations =
       new ResidentSeatReservations<>();
   private static int minimumSeconds = ResidentRestLifecycle.DEFAULT_MINIMUM_SECONDS;
@@ -264,7 +267,15 @@ final class NativeResidentRest {
       body.setSitOnFurnitureObject(furniture);
       body.setVariable("SitOnFurnitureDirection", pose.side());
       body.changeState(state);
-      ServerActors.sendResidentState(body, state, State.Stage.Enter);
+      // Clients start the sitting animation from this action event, which the stock State packet
+      // copies from the body's pending events. Pooled bodies skip the stock action-context update,
+      // so clear it after sending or the Exit packet would replay it and seat the replica again.
+      body.reportEvent(SIT_EVENT);
+      try {
+        ServerActors.sendResidentState(body, state, State.Stage.Enter);
+      } finally {
+        body.getActionContext().clearEvent(SIT_EVENT);
+      }
     } catch (RuntimeException failure) {
       lifecycle.uncertain("native_sit_entry_failed");
     }
