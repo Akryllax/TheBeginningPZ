@@ -1,7 +1,8 @@
 # ZomboidDayOne
 
 This project hosts the experimental world `AKR_DayOne` on 192.168.1.132.
-The existing game and Observer on 192.168.1.160 are a separate production deployment.
+The former production game and Observer host 192.168.1.160 is permanently gone (2026-12-09);
+its world is lost. Every deployment now lives on this machine; see Decision 0007.
 The accepted target is a civilian opening, manual outbreak activation, and seven game days
 of contagion/collapse. A planner, telemetry feed, or vanilla populated world alone is not
 completion. See `vault/Design/First Week.md` for the accepted behavior and release gates.

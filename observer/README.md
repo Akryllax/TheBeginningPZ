@@ -2,7 +2,8 @@
 
 > This is the copied Observer source for the separate **AKR_DayOne** project.
 > Use the [project README](../README.md) and `../dayone` for deployment; the
-> `.160` addresses and commands below describe the original production instance.
+> `.160` addresses and commands below describe the original production instance, which was
+> retired on 2026-12-09. Use the DayOne root deployment on `.132` instead.
 > The new optional local diagnostic feed is documented in
 > [storyteller diagnostics](docs/storyteller-debug.md).
 

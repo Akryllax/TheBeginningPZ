@@ -125,7 +125,7 @@ escaped civilian before moving the observer away for cleanup. ObserverLoadout pr
 the requested loaded 9mm pistol. Moving pursuit and incoming injuries need a later
 watched qualification; this command does not claim them.
 
-Operate from `/var/home/akr/Documents/Projects/ZomboidDayOne`. The normal launcher targets `AKR_DayOne` on `.132`. The existing game and Observer on `.160` are independent; upstream Observer examples are not deployment commands for this world.
+Operate from `/var/home/akr/Documents/Projects/ZomboidDayOne`. The normal launcher targets `AKR_DayOne` on `.132`. The former game and Observer on `.160` no longer exist ([[../Decisions/0007 Single Host After Production Loss]]); upstream Observer examples are not deployment commands for this world.
 
 The current architecture uses server runtime Java hooks and ordinary Lua clients. Do not install the experimental client Java helper or replace installed game classes. The vehicle probe below investigates server-owned physics and stock replication; a successful build or server boot does not establish working NPC driving or multiplayer safety.
 

@@ -13,7 +13,7 @@ Next task for **2026-09-30**: [Four-resident neighborhood](../TASK_Four_Resident
 The accepted scope includes real ground-floor homes and controlled restart for living
 residents; crash recovery and aftermath restoration remain explicit follow-ups.
 
-A fresh multiplayer world on the workstation, with an adaptive storyteller and an independent Observer map. The existing `.160` game remains separate. Open this `vault/` directory as an Obsidian vault; plain Markdown readers also work.
+A fresh multiplayer world on the workstation, with an adaptive storyteller and an independent Observer map. The former `.160` game host is gone; this workstation hosts everything ([[Decisions/0007 Single Host After Production Loss]]). Open this `vault/` directory as an Obsidian vault; plain Markdown readers also work.
 
 Resume with [[Experiments/Current State]] and [[Design/NPC First Slice]] for the current
 pedestrian feasibility milestone. Use [[Experiments/Implementation Ledger]] for what exists and what has actually been tested. The design below is a target; it is not evidence that every event or integration is live.

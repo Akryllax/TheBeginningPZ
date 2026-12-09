@@ -71,7 +71,8 @@ Downloads, toolchains, container storage and caches stay under `.tooling/`. Buil
 private inspection output stay under `artifacts/`. Game installation, saves and credentials
 are local prerequisites and are excluded from Git. The scripts currently describe the
 developer's isolated `.132` deployment; a portable player/server installer is not released.
-The separate `.160` game and Observer are outside this project's operations.
+The former `.160` production host no longer exists; this machine hosts every deployment
+(see `vault/Decisions/0007 Single Host After Production Loss.md`).
 
 ```sh
 ./dayone --help

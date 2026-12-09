@@ -9,7 +9,7 @@ Read `vault/Runbooks/Operations.md` and `vault/Runbooks/Backup and Restore.md`. 
 
 Use the host's rootless Podman through `scripts/podman-local`. New images, downloaded tools and caches belong under `.tooling/`; runtime sockets may use `/run/user`. Keep SELinux labels and UID mappings compatible with the host-owned bind mounts. Do not fall back to global image storage or install global language packages.
 
-Target `AKR_DayOne` on `.132` only. The `.160` production game/Observer, its saves and its ports are separate. Preserve real game ports 16271/16272, loopback RCON 27025, LAN Observer 8099, public HTTPS 8453 and loopback debug 8098. A host port remap alone does not change advertised Zomboid ports.
+Target `AKR_DayOne` on `.132` only. The former `.160` production host is gone; `.132` is the only deployment target. Preserve real game ports 16271/16272, loopback RCON 27025, LAN Observer 8099, public HTTPS 8453 and loopback debug 8098. A host port remap alone does not change advertised Zomboid ports.
 
 Keep credentials in protected `secrets/` files and out of output, command traces, source control and distribution ZIPs. Startup must not silently upgrade the game beneath the build-specific Java agent. Record exact source and dependency manifests for updates.
 

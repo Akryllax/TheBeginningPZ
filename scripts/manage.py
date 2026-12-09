@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Project-local tools and operations. No production-host mutations."""
+"""Project-local tools and operations for the single .132 host."""
 
 from __future__ import annotations
 
@@ -193,7 +193,7 @@ def manifest():
         "uv": run([TOOLS / "bin/uv", "--version"], capture=True).stdout.strip(),
         "sha256": entries,
         "origins": {
-            "game": "Read-only copy of validated .160 dedicated server, B42.20.4",
+            "game": "Read-only copy of the former .160 dedicated server, B42.20.4 (host retired)",
             "uv_node": "Copied installed local toolchains; hashes lock this workspace",
             "java_protobuf": "URLs and SHA256 pinned in observer/scripts/build_position_agent.py",
         },
