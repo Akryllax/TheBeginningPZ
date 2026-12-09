@@ -8,6 +8,8 @@ import net.akr.scenario.npc.core.CivilianNavigation;
 import net.akr.scenario.npc.core.CivilianPool;
 import net.akr.scenario.npc.core.CivilianTraversal;
 import net.akr.scenario.npc.core.ReplicaDriftGate;
+import net.akr.scenario.npc.core.StreetRoutine;
+import net.akr.scenario.npc.core.StreetVisitSchedule;
 import net.akr.scenario.protocol.RuntimeControl.*;
 import se.krka.kahlua.vm.KahluaTable;
 import zombie.GameTime;
@@ -57,9 +59,39 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
   private int preparation, fixtureCursor;
   private boolean cleanupStarted, cleanupVerified;
   private ProbeTiming controllerWork = new ProbeTiming();
+  private ProbeTiming streetTickWork = new ProbeTiming();
+  private ProbeTiming cleanupWork = new ProbeTiming(),
+      cleanupPoolWork = new ProbeTiming(),
+      cleanupRelocationWork = new ProbeTiming(),
+      cleanupParkWork = new ProbeTiming();
+  private CleanupSnapshotWriter snapshotWriter;
+  private final Map<Integer, PendingSnapshot> cleanupSnapshots = new LinkedHashMap<>();
+  private final CleanupDisposalGate cleanupDisposal = new CleanupDisposalGate();
+
+  private record PendingSnapshot(
+      CivilianPool.Retired receipt, CleanupSnapshotWriter.Ticket ticket) {}
+
   private NativeStrideComparison stride;
   private NativeHouseScene house;
   private boolean houseRestored, houseUnblocked;
+
+  private NativeStreetScene street;
+  private int streetCursor;
+  private long streetMinute;
+  private boolean streetRestored;
+  private final StreetReplicaDrift streetReplicaDrift = new StreetReplicaDrift();
+
+  private boolean streetCase() {
+    return definition != null && definition.scenario() == STREET_ROUTINE;
+  }
+
+  private boolean furnitureRestCase() {
+    return definition != null && definition.scenario() == FURNITURE_REST;
+  }
+
+  private boolean streetSceneCase() {
+    return streetCase() || furnitureRestCase();
+  }
 
   private boolean houseCase() {
     return definition != null
@@ -72,12 +104,20 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
 
   /** Actor-only cases share visibility and exact-resource cleanup without spawning hunters. */
   private boolean actorOnly() {
-    return comparison() || houseCase() || definition != null && definition.scenario() == ROUTINE;
+    return streetCase()
+        || furnitureRestCase()
+        || comparison()
+        || houseCase()
+        || definition != null && definition.scenario() == ROUTINE;
   }
 
   private static final class Pair {
     final ReplicaDriftGate drift = new ReplicaDriftGate();
     final Map<IsoPlayer, ReplicaDriftGate> viewerDrift = new IdentityHashMap<>();
+    final Map<IsoPlayer, RestPresentationGate> restPresentation = new IdentityHashMap<>();
+    double rawReplicaPeak;
+    boolean replicaComparable, replicaRelevant;
+    double replicaPacketAgeMs = -1;
     CivilianPool.Token token;
     IsoPlayer actor;
     IsoZombie hunter;
@@ -94,7 +134,8 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     CivilianNavigation.Key motionKey;
     int motionLeg;
     boolean motionStaged, motionCancel;
-    int ownerChanges, slot, exitRemoved;
+    int ownerChanges, slot, streetSlot, exitRemoved, streetCycles;
+    long outingDue, restVisibilityWaitAt, restNativeExitAt;
     boolean opened, escaped, hunterRemoved, retiring, parked;
     EventResources.Resource actorResource, hunterResource, aftermathResource;
     NativeResidentLifecycle death;
@@ -106,6 +147,11 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     CivilianTraversal reuseWalk;
     String beforeDeathInventory;
     int beforeWorn, skin;
+    NativeResidentActivities.Seat restSeat;
+    long restSeatedAt, restLastSeatedAt;
+    double restInitialEndurance, restSeatEndurance, restPeakEndurance;
+    boolean restSeated, restExitConfirmed, restHomeReached;
+    boolean restNativeExitObserved;
   }
 
   NativeEncounterBackend(String world, String epoch, Path directory) {
@@ -130,7 +176,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     this.epoch = epoch;
     this.directory = directory;
     this.lifecycleSession = lifecycleSession;
-    capacity = lifecycleSession ? 1 : 4;
+    capacity = lifecycleSession ? 1 : ResidentLimits.capacity;
     journal = new TerminalJournal(directory.resolve("terminal"));
   }
 
@@ -267,6 +313,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
   }
 
   private void interest() {
+    if (streetSceneCase()) NativeStreetScene.keepLoaded();
     if (houseCase()) NativeHouseScene.keepLoaded();
     for (int y = Y - 16; y <= 10224; y += 32)
       ServerMap.instance.characterIn(Math.floorDiv(X + 8, 8), Math.floorDiv(y, 8), 5);
@@ -281,6 +328,10 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     this.scheduler = scheduler;
     definition = Objects.requireNonNull(event.definition().encounter());
     require(lifecycle() == lifecycleSession, "lifecycle_requires_dedicated_one_actor_session");
+    require(
+        !streetCase() || capacity == definition.actors(),
+        "street_actor_count_requires_matching_normal_or_stress_profile");
+    require(!furnitureRestCase() || capacity == 4, "furniture_rest_requires_normal_profile");
     scenarioOutcome = "PENDING";
     sameActorReused = false;
     LuaManager.env.rawset("AKREncounterReports", LuaManager.platform.newTable());
@@ -293,10 +344,22 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     preparation = fixtureCursor = 0;
     activeAt = holdAt = clearAt = aftermathVisibleAt = 0;
     cleanupStarted = cleanupVerified = false;
+    cleanupDisposal.clear();
     stride = null;
     house = null;
+    street = null;
+    streetCursor = 0;
+    streetMinute = -1;
+    streetRestored = false;
+    streetReplicaDrift.reset();
     houseRestored = houseUnblocked = false;
     controllerWork = new ProbeTiming();
+    streetTickWork = new ProbeTiming();
+    cleanupWork = new ProbeTiming();
+    cleanupPoolWork = new ProbeTiming();
+    cleanupRelocationWork = new ProbeTiming();
+    cleanupParkWork = new ProbeTiming();
+    require(cleanupSnapshots.isEmpty(), "previous_snapshot_writes_owned");
     stage("WAIT_OBSERVER");
     announce(
         "Waiting for "
@@ -328,6 +391,26 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     }
     protect();
     try {
+      if (preparation == 0 && streetCase()) {
+        if (street == null) {
+          street = new NativeStreetScene();
+          if (definition.actors() == 4) street.activeSlots(new int[] {0, 8, 20, 28});
+        }
+        if (!street.survey()) return false;
+        var spot = street.viewing();
+        if (!teleport(p, spot.x() + .5f, spot.y() + .5f, now) || !loadoutReady(p)) return false;
+        if (!stage.equals("BASELINE")) {
+          GameTime.getInstance().setTimeOfDay(12);
+          GameServer.sendWeather();
+          stage("BASELINE");
+          announce(
+              "Empty-street baseline: 30 seconds. Then off-screen preparation of "
+                  + definition.actors()
+                  + " residents.");
+          return false;
+        }
+        if (now - stageAt < 30_000_000_000L) return false;
+      }
       if (preparation == 0) {
         GameTime.getInstance().setTimeOfDay(12);
         GameServer.sendWeather();
@@ -336,9 +419,9 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
                 + definition.scenario()
                 + ": "
                 + definition.actors()
-                + " civilians, "
+                + (definition.actors() == 1 ? " civilian, " : " civilians, ")
                 + (actorOnly() ? 0 : definition.actors())
-                + " shamblers"
+                + (definition.actors() == 1 && !actorOnly() ? " shambler" : " shamblers")
                 + (definition.scenario() == LOCOMOTION
                     ? " (held for the WALK/RUN demonstration)"
                     : "")
@@ -348,6 +431,17 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
       }
       if (preparation == 1) {
         if (!teleport(p, PARK_X, PARK_Y, now)) return false;
+        if (streetSceneCase()) {
+          if (street == null) {
+            if (furnitureRestCase()) {
+              street = new NativeStreetScene(1);
+            } else {
+              street = new NativeStreetScene();
+              if (definition.actors() == 4) street.activeSlots(new int[] {0, 8, 20, 28});
+            }
+          }
+          if (!street.survey()) return false;
+        }
         if (houseCase()) {
           if (house == null) house = new NativeHouseScene();
           if (!house.survey()) return false;
@@ -373,6 +467,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
         if (pairs.size() < definition.actors()) {
           Pair c = new Pair();
           c.slot = pairs.size();
+          c.streetSlot = streetSceneCase() ? definition.streetSlot(c.slot) : c.slot;
           pairs.add(c);
           c.actorResource =
               new EventResources.Resource(
@@ -389,8 +484,12 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
                   resident,
                   comparison() ? "Generic01" : c.slot % 2 == 0 ? "Generic01" : "Tourist",
                   !comparison() && (definition.seed() + c.slot) % 2 != 0,
-                  houseCase() ? house.homes.get(c.slot).x() + .5f : X + c.slot * 5 + .5f,
-                  houseCase() ? house.homes.get(c.slot).y() + .5f : Y + 4.5f,
+                  streetSceneCase()
+                      ? street.homes.get(c.streetSlot).x() + .5f
+                      : houseCase() ? house.homes.get(c.slot).x() + .5f : X + c.slot * 5 + .5f,
+                  streetSceneCase()
+                      ? street.homes.get(c.streetSlot).y() + .5f
+                      : houseCase() ? house.homes.get(c.slot).y() + .5f : Y + 4.5f,
                   0));
           if (actorOnly()) c.hunterId = -1;
           c.token = pool.reserve(resident, 1, true, null);
@@ -464,6 +563,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
           house.prepareDoors(pairs.getFirst().actor);
           if (definition.scenario() == HOUSE_BLOCKED) house.blockExits(true);
         }
+        if (furnitureRestCase()) street.prepareDoors(pairs.getFirst().actor);
         stage("POSITIONING");
         preparation = 4;
         announce(
@@ -472,8 +572,12 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
       }
       heartbeat();
       if (preparation == 4) {
-        if (houseCase()) {
-          var spot = house.viewing(pairs.getFirst().actor, viewingSpots);
+        if (streetCase()) {
+          var spot = street.viewing();
+          if (!teleport(p, spot.x() + .5f, spot.y() + .5f, now)) return false;
+          street.prepareDoors(pairs.getFirst().actor);
+        } else if (houseCase() || furnitureRestCase()) {
+          var spot = NativeHouseScene.viewing(pairs.getFirst().actor, viewingSpots);
           if (!teleport(p, spot.x() + .5f, spot.y() + .5f, now)) return false;
         } else if (!teleport(p, X + definition.actors() * 5 + 3.5f, Y + 5.5f, now)) return false;
         if (!clientReady(false) || !loadoutReady(p)) return false;
@@ -500,8 +604,38 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
                   c.token,
                   houseCase()
                       ? house.activityFor(c.actor, c.slot)
-                      : new CivilianNavigation.Tile(X + c.slot * 5, Y + 8, 0),
+                      : streetSceneCase()
+                          ? street.homes.get(c.streetSlot)
+                          : new CivilianNavigation.Tile(X + c.slot * 5, Y + 8, 0),
                   definition.seed() + c.slot);
+          if (streetCase()) {
+            c.controller.nativeRoutineRouting();
+            c.controller.configureFutureOutings(
+                offset ->
+                    street.previewOuting(
+                        c.streetSlot, c.streetCycles + offset, definition.seed(), c.controller));
+            c.controller.assignOuting(
+                street.outing(c.streetSlot, 0, definition.seed(), c.controller));
+            c.outingDue =
+                now + Math.floorMod(definition.seed() + c.slot * 1103L, 45000) * 1_000_000L;
+          }
+          if (furnitureRestCase()) {
+            c.controller.nativeRoutineRouting();
+            c.restSeat =
+                street.bindActivities(c.streetSlot, c.controller).stream()
+                    .filter(NativeResidentActivities.Seat::valid)
+                    .filter(seat -> NativeResidentRest.seatAvailable(c.actor, seat.object(), null))
+                    .findFirst()
+                    .orElseThrow(
+                        () -> new IllegalStateException("furniture_rest_native_seat_missing"));
+            c.actor.getStats().set(CharacterStat.ENDURANCE, .4f);
+            c.restInitialEndurance = c.actor.getStats().get(CharacterStat.ENDURANCE);
+            require(
+                Math.abs(c.restInitialEndurance - .4) < .0001, "furniture_rest_endurance_fixture");
+            c.controller.assignOuting(
+                StreetRoutine.restAt(
+                    street.homes.get(c.streetSlot), c.restSeat.approach(), c.restSeat.id(), 10));
+          }
           if (houseCase()) {
             c.controller.nativeRoutineRouting();
             c.collection = house.collection(c.actor, c.token.resident());
@@ -533,26 +667,45 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
                   pairs.stream().map(c -> c.controller).toArray(NativeResidentController[]::new),
                   pairs.stream().map(c -> c.actor).toArray(IsoPlayer[]::new));
         activeAt = now;
-        stage("RUNNING");
+        stage(streetCase() ? "SETTLING" : "RUNNING");
         announce(
-            houseCase()
-                ? "House routine: leave through a door, collect one fixture item from a real"
-                    + " container, then return home. No zombies."
-                : lifecycle()
-                    ? "Stationary defense fixture: one full-health civilian and one strong"
-                        + " shambler; escape movement is held for this contact test only. Native"
-                        + " defense, injury and death remain active."
-                    : definition.scenario() == ROUTINE
-                        ? "Calm routine: one civilian walks to a nearby activity, waits, and"
-                            + " returns home; no zombies."
-                        : comparison()
-                            ? "50-tile parallel comparison: western lane WALKS, eastern lane RUNS."
-                                + " Same start, distance and healthy profile; no zombies."
-                            : "RUNNING: "
-                                + definition.actors()
-                                + " civilians and "
-                                + definition.actors()
-                                + " hunters. Decisions and damage are native/server validated.");
+            streetCase()
+                ? definition.actors()
+                    + " residents across "
+                    + street.houses.size()
+                    + " frontage homes: "
+                    + (definition.actors() == 4
+                        ? "1 indoor resident, 1 sidewalk walker, 1 jogger, 1 yard outing."
+                        : "8 indoor residents, 12 sidewalk walkers, 8 joggers, 4 yard outings.")
+                    + " Settling 30 seconds, then "
+                    + definition.timeoutSeconds()
+                    + " seconds of measurement. Free exploration; no"
+                    + " further repositioning until cleanup."
+                : furnitureRestCase()
+                    ? "Furniture rest: exactly 1 civilian and 0 zombies. Starting at 0.40"
+                        + " endurance, the civilian will walk to an exact household seat, recover"
+                        + " through native sitting, stand, and return home. Watch the selected"
+                        + " furniture from the clear same-room viewing spot."
+                    : houseCase()
+                        ? "House routine: leave through a door, collect one fixture item from a"
+                            + " real container, then return home. No zombies."
+                        : lifecycle()
+                            ? "Stationary defense fixture: one full-health civilian and one strong"
+                                + " shambler; escape movement is held for this contact test only."
+                                + " Native defense, injury and death remain active."
+                            : definition.scenario() == ROUTINE
+                                ? "Calm routine: one civilian walks to a nearby activity, waits,"
+                                    + " and returns home; no zombies."
+                                : comparison()
+                                    ? "50-tile parallel comparison: western lane WALKS, eastern"
+                                        + " lane RUNS. Same start, distance and healthy profile;"
+                                        + " no zombies."
+                                    : "RUNNING: "
+                                        + definition.actors()
+                                        + " civilians and "
+                                        + definition.actors()
+                                        + " hunters. Decisions and damage are native/server"
+                                        + " validated.");
         return true;
       }
       return false;
@@ -628,8 +781,23 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     long now = System.nanoTime();
     interest();
     require(protect().getSquare() != null, "observer_unloaded_during_encounter");
-    require(clientFresh(), "observer_report_stale");
+    if (!clientFresh()) {
+      boolean exitGrace = furnitureRestClientExitGrace(now);
+      if (!exitGrace
+          && furnitureRestCase()
+          && !pairs.isEmpty()
+          && pairs.getFirst().restNativeExitObserved)
+        throw new IllegalStateException(restPresentationFailure(pairs.getFirst()));
+      require(exitGrace, "observer_report_stale");
+    }
     if (stage.equals("HOLD")) {
+      if (furnitureRestCase()
+          && !waitForRestVisibility(
+              pairs.getFirst(), now, "furniture_rest_actor_not_visible_during_hold")) {
+        heartbeat();
+        publishConfig();
+        return false;
+      }
       heartbeat();
       publishConfig();
       return now - holdAt >= definition.holdSeconds() * 1_000_000_000L;
@@ -644,7 +812,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
               + " automatic retry.");
       return true;
     }
-    if (!lifecycle())
+    if (!lifecycle() && !streetCase() && !furnitureRestCase())
       require(
           now - activeAt < definition.timeoutSeconds() * 1_000_000_000L,
           "encounter_active_timeout");
@@ -658,6 +826,8 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
       }
     }
     for (Pair c : pairs) checkReplica(c, now);
+    if (streetCase()) return updateStreet(now);
+    if (furnitureRestCase()) return updateFurnitureRest(now);
     if (houseCase()) return updateHouse(now);
     if (definition.scenario() == ROUTINE) {
       Pair c = pairs.getFirst();
@@ -1038,13 +1208,313 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     return false;
   }
 
+  private boolean updateStreet(long now) {
+    long tickStart = System.nanoTime();
+    try {
+      return tickStreet(now);
+    } finally {
+      if (now - activeAt >= 30_000_000_000L) streetTickWork.add(System.nanoTime() - tickStart);
+    }
+  }
+
+  /** One civilian must complete the exact native furniture lifecycle and return to its home. */
+  private boolean updateFurnitureRest(long now) {
+    Pair c = pairs.getFirst();
+    require(
+        now - activeAt < definition.timeoutSeconds() * 1_000_000_000L, "furniture_rest_timeout");
+    require(c.actor.isAlive(), "furniture_rest_actor_dead");
+    require(c.restSeat != null && c.restSeat.valid(), "furniture_rest_native_seat_lost");
+    if (c.actor.getAttackedBy() instanceof IsoPlayer other && !NativeCivilianActors.owns(other))
+      throw new IllegalStateException("observer_interference");
+
+    ensureRestPresentationGates(c);
+    observeRestPresentation(c);
+    boolean clearView =
+        viewers.stream().allMatch(viewer -> NativeHouseScene.clearView(viewer, c.actor));
+    if (!clearView) {
+      var spot = NativeHouseScene.viewing(c.actor, viewingSpots);
+      if (!c.restNativeExitObserved && !c.actor.isSittingOnFurniture())
+        c.controller.holdFixtureMovement(true);
+      if (!teleport(protect(), spot.x() + .5f, spot.y() + .5f, now)) {
+        heartbeat();
+        publishConfig();
+        return false;
+      }
+    }
+    if (!c.restNativeExitObserved
+        && !waitForRestVisibility(c, now, "furniture_rest_actor_not_visible")) {
+      heartbeat();
+      publishConfig();
+      return false;
+    }
+    c.controller.holdFixtureMovement(false);
+
+    long began = System.nanoTime();
+    c.controller.tick(now, true);
+    controllerWork.add(System.nanoTime() - began);
+    require(!c.controller.unresolved(), "furniture_rest_controller_unresolved");
+    var status = c.controller.nativeRestStatus();
+    boolean seatedOnExactObject =
+        c.actor.isSittingOnFurniture() && c.actor.getSitOnFurnitureObject() == c.restSeat.object();
+    require(
+        !c.actor.isSittingOnFurniture() || seatedOnExactObject, "furniture_rest_wrong_native_seat");
+    if (seatedOnExactObject) {
+      if (!c.restSeated) {
+        c.restSeated = true;
+        c.restSeatedAt = now;
+        c.restSeatEndurance = c.actor.getStats().get(CharacterStat.ENDURANCE);
+      }
+      c.restLastSeatedAt = now;
+      c.restPeakEndurance =
+          Math.max(c.restPeakEndurance, c.actor.getStats().get(CharacterStat.ENDURANCE));
+    }
+    if (status != null && (status.state().equals("failed") || status.state().equals("cancelled")))
+      throw new IllegalStateException(
+          "furniture_rest_native_" + status.state() + ":" + status.reason());
+    if (status != null && status.state().equals("completed")) {
+      require(
+          c.restSeated
+              && status.targetId().equals(c.restSeat.id())
+              && status.reason().equals("rest_complete"),
+          "furniture_rest_completion_not_confirmed");
+      c.restExitConfirmed =
+          !c.actor.isSittingOnFurniture() && c.actor.getSitOnFurnitureObject() == null;
+      require(c.restExitConfirmed, "furniture_rest_native_exit_not_confirmed");
+      if (!c.restNativeExitObserved) {
+        c.restNativeExitObserved = true;
+        c.restNativeExitAt = now;
+        c.restVisibilityWaitAt = 0;
+        for (var gate : c.restPresentation.values()) gate.nativeExitObserved();
+      }
+    }
+    if (c.restNativeExitObserved && now - c.restNativeExitAt >= 5_000_000_000L)
+      require(
+          restPresentationQualified(c) && restClientExitConfirmed(c), restPresentationFailure(c));
+    Object rawGoal = c.controller.logical().rawget("goalPlan");
+    if (rawGoal instanceof KahluaTable goal && "complete".equals(goal.rawget("status"))) {
+      var home = street.homes.get(c.streetSlot);
+      var homeSquare = NativeHouseScene.square(home);
+      c.restHomeReached =
+          homeSquare != null
+              && c.actor.getSquare() != null
+              && c.actor.getSquare().getBuilding() == homeSquare.getBuilding()
+              && Math.hypot(c.actor.getX() - (home.x() + .5), c.actor.getY() - (home.y() + .5))
+                  < .5;
+      require(c.restSeated, "furniture_rest_seat_never_occupied");
+      require(c.restExitConfirmed, "furniture_rest_exit_not_observed");
+      require(c.restLastSeatedAt - c.restSeatedAt >= 7_000_000_000L, "furniture_rest_too_short");
+      require(
+          c.restPeakEndurance > c.restSeatEndurance,
+          "furniture_rest_native_endurance_not_recovered");
+      require(c.restHomeReached, "furniture_rest_home_not_reached");
+      if (!restPresentationQualified(c) || !restClientExitConfirmed(c)) {
+        heartbeat();
+        publishConfig();
+        return false;
+      }
+      scenarioOutcome = "PASSED";
+      holdAt = now;
+      stage("HOLD");
+      announce(
+          "Furniture rest passed: exact seat "
+              + c.restSeat.id()
+              + " observed, native rest completed and exited, endurance "
+              + String.format(
+                  Locale.ROOT,
+                  "%.3f start / %.3f seated -> %.3f peak",
+                  c.restInitialEndurance,
+                  c.restSeatEndurance,
+                  c.restPeakEndurance)
+              + ", home arrival confirmed, and every enrolled client reported exact-seat sitting"
+              + " plus SitOnFurnitureStarted across distinct samples, followed by a fresh clear"
+              + " client exit. Holding for separate human visual feedback.");
+    }
+    heartbeat();
+    publishConfig();
+    return false;
+  }
+
+  /** Give a freshly repositioned viewer a bounded window to report the actor in-frame. */
+  private boolean waitForRestVisibility(Pair c, long now, String failure) {
+    if (clientActorVisible(c)) {
+      c.restVisibilityWaitAt = 0;
+      return true;
+    }
+    if (c.restVisibilityWaitAt == 0) c.restVisibilityWaitAt = now;
+    require(now - c.restVisibilityWaitAt < 5_000_000_000L, failure);
+    return false;
+  }
+
+  private void ensureRestPresentationGates(Pair c) {
+    if (c.restSeat == null || c.token == null || c.restSeat.object().getSquare() == null) return;
+    var object = c.restSeat.object();
+    var square = object.getSquare();
+    var target =
+        new RestPresentationGate.Target(
+            square.x, square.y, square.z, object.getObjectIndex(), c.restSeat.sprite());
+    for (var viewer : viewers)
+      c.restPresentation.computeIfAbsent(
+          viewer,
+          ignored -> new RestPresentationGate(c.token.slot(), c.token.generation(), target));
+  }
+
+  private void observeRestPresentation(Pair c) {
+    for (var viewer : viewers) {
+      var gate = c.restPresentation.get(viewer);
+      var report = viewerReport(viewer);
+      if (gate == null
+          || !reportFresh(viewer, report)
+          || report.rawget("sample_ms") instanceof Number == false
+          || !(report.rawget("pairs") instanceof KahluaTable rows)
+          || !(rows.rawget((double) c.slot + 1) instanceof KahluaTable row)) continue;
+      RestPresentationGate.Observation observation =
+          new RestPresentationGate.Observation(
+              true,
+              ((Number) report.rawget("sample_ms")).longValue(),
+              integerValue(row.rawget("actor"), -1),
+              longValue(row.rawget("generation"), -1),
+              Boolean.TRUE.equals(row.rawget("actor_visible")),
+              Boolean.TRUE.equals(row.rawget("client_rest_observation_valid")),
+              Boolean.TRUE.equals(row.rawget("client_is_sitting_on_furniture")),
+              Boolean.TRUE.equals(row.rawget("client_sit_on_furniture_started")),
+              Objects.toString(row.rawget("actor_state"), ""),
+              Objects.toString(row.rawget("actor_action"), ""),
+              Boolean.TRUE.equals(row.rawget("client_sit_object_present")),
+              integerValue(row.rawget("client_sit_object_x"), -1),
+              integerValue(row.rawget("client_sit_object_y"), -1),
+              integerValue(row.rawget("client_sit_object_z"), -1),
+              integerValue(row.rawget("client_sit_object_index"), -1),
+              Objects.toString(row.rawget("client_sit_object_sprite"), ""));
+      gate.observe(observation);
+    }
+  }
+
+  private static int integerValue(Object value, int fallback) {
+    if (!(value instanceof Number number)) return fallback;
+    double numeric = number.doubleValue();
+    return numeric == Math.rint(numeric)
+            && numeric >= Integer.MIN_VALUE
+            && numeric <= Integer.MAX_VALUE
+        ? (int) numeric
+        : fallback;
+  }
+
+  private static long longValue(Object value, long fallback) {
+    if (!(value instanceof Number number)) return fallback;
+    double numeric = number.doubleValue();
+    return numeric == Math.rint(numeric) && numeric >= Long.MIN_VALUE && numeric <= Long.MAX_VALUE
+        ? (long) numeric
+        : fallback;
+  }
+
+  private boolean restPresentationQualified(Pair c) {
+    return !viewers.isEmpty()
+        && viewers.stream()
+            .allMatch(
+                viewer -> {
+                  var gate = c.restPresentation.get(viewer);
+                  return gate != null && gate.presentationQualified();
+                });
+  }
+
+  private boolean restClientExitConfirmed(Pair c) {
+    return !viewers.isEmpty()
+        && viewers.stream()
+            .allMatch(
+                viewer -> {
+                  var gate = c.restPresentation.get(viewer);
+                  return gate != null && gate.clientExitConfirmed();
+                });
+  }
+
+  private boolean furnitureRestClientExitGrace(long now) {
+    if (!furnitureRestCase() || pairs.isEmpty()) return false;
+    Pair c = pairs.getFirst();
+    return c.restNativeExitObserved && now - c.restNativeExitAt < 5_000_000_000L;
+  }
+
+  private String restPresentationFailure(Pair c) {
+    return !restClientExitConfirmed(c)
+        ? "furniture_rest_client_exit_unconfirmed"
+        : !restPresentationQualified(c)
+            ? "furniture_rest_client_sitting_presentation_unqualified"
+            : "observer_report_stale";
+  }
+
+  private boolean tickStreet(long now) {
+    boolean measured = now - activeAt >= 30_000_000_000L;
+    if (measured && stage.equals("SETTLING")) {
+      stage("RUNNING");
+      announce(
+          "STREET MEASUREMENT START: "
+              + definition.actors()
+              + " residents, "
+              + definition.timeoutSeconds()
+              + " seconds. Explore freely.");
+    }
+    long elapsed = Math.max(0, (now - activeAt) / 1_000_000_000L - 30);
+    if (measured && elapsed / 60 != streetMinute) {
+      streetMinute = elapsed / 60;
+      announce(
+          "Street test: "
+              + elapsed
+              + " s elapsed; "
+              + Math.max(0, definition.timeoutSeconds() - elapsed)
+              + " s remaining; completed outings="
+              + pairs.stream().mapToInt(c -> c.streetCycles).sum());
+    }
+    int count = pairs.size();
+    for (int visit = 0; visit < count; visit++) {
+      int i = StreetVisitSchedule.indexAt(streetCursor, visit, count);
+      Pair c = pairs.get(i);
+      require(c.actor.isAlive(), "street_actor_dead_or_interference:" + c.slot);
+      if (c.actor.getAttackedBy() instanceof IsoPlayer other && !NativeCivilianActors.owns(other))
+        throw new IllegalStateException("observer_interference");
+      boolean due = now >= c.outingDue;
+      if (!due) continue;
+      boolean planning = StreetVisitSchedule.heavyAt(visit, count);
+      if (planning
+          && "complete"
+              .equals(((KahluaTable) c.controller.logical().rawget("goalPlan")).rawget("status"))
+          && c.controller.outingReady()) {
+        if (((Number) ((KahluaTable) c.controller.logical().rawget("goalPlan")).rawget("revision"))
+                .longValue()
+            > 0) c.streetCycles++;
+        c.controller.assignOuting(
+            street.outing(c.streetSlot, c.streetCycles, definition.seed(), c.controller));
+      }
+      long begin = System.nanoTime();
+      c.controller.tick(now, true, planning);
+      controllerWork.add(System.nanoTime() - begin);
+      require(!c.controller.unresolved(), "street_unresolved:" + c.slot);
+      require(!c.controller.outingStalled(now), "street_actor_stalled:" + c.slot);
+    }
+    streetCursor = StreetVisitSchedule.advance(streetCursor, count);
+    if (measured && elapsed >= definition.timeoutSeconds()) {
+      require(pairs.stream().allMatch(c -> c.streetCycles > 0), "street_outings_incomplete");
+      scenarioOutcome = streetReplicaDrift.outcome();
+      holdAt = now;
+      stage("HOLD");
+      pairs.forEach(c -> c.controller.holdFixtureMovement(true));
+      announce(
+          streetReplicaDrift.warned()
+              ? "Street run finished with replica drift warnings: "
+                  + streetReplicaDrift.outcome()
+                  + ". Holding eight seconds, then exact cleanup."
+              : "Street run finished. Holding eight seconds, then exact cleanup.");
+    }
+    heartbeat();
+    publishConfig();
+    return false;
+  }
+
   /** Real-world routine effects, independent controllers and exact home-return assertions. */
   private boolean updateHouse(long now) {
     var focus = pairs.getFirst().actor;
     var viewer = protect();
     if (viewer.getSquare().getRoom() != focus.getSquare().getRoom()
         || Math.hypot(viewer.getX() - focus.getX(), viewer.getY() - focus.getY()) > 8) {
-      var spot = house.viewing(focus, viewingSpots);
+      var spot = NativeHouseScene.viewing(focus, viewingSpots);
       for (Pair c : pairs) c.controller.holdFixtureMovement(true);
       if (!teleport(viewer, spot.x() + .5f, spot.y() + .5f, now)) {
         heartbeat();
@@ -1129,6 +1599,11 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     IsoPlayer p = observer();
     if (p != null) {
       protect();
+      // A frozen observer cannot acknowledge relocation. Retain all bodies in place.
+      if (!clientFresh()) {
+        clearAt = 0;
+        return false;
+      }
       if (p.getSquare() == null || !teleport(p, PARK_X, PARK_Y, now)) {
         clearAt = 0;
         return false;
@@ -1239,17 +1714,37 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
           row.rawget("actor_x") instanceof Number x && row.rawget("actor_y") instanceof Number y
               ? Math.hypot(c.actor.getX() - x.doubleValue(), c.actor.getY() - y.doubleValue())
               : 0;
-      require(
-          !c.viewerDrift
+      if (fresh) c.rawReplicaPeak = Math.max(c.rawReplicaPeak, gap);
+      // The actor may remain allocated after relevance ends; that is not visual drift.
+      var sent = actors.replicaMovementStatus(c.actor, GameServer.getConnectionFromPlayer(viewer));
+      c.replicaRelevant = sent.relevant();
+      c.replicaPacketAgeMs = sent.ageNanos() == Long.MAX_VALUE ? -1 : sent.ageNanos() / 1e6;
+      fresh &=
+          Boolean.TRUE.equals(row.rawget("actor_visible"))
+              && sent.relevant()
+              && sent.ageNanos() <= 500_000_000L;
+      c.replicaComparable = fresh;
+      boolean diverged =
+          c.viewerDrift
               .computeIfAbsent(
                   viewer, v -> v == viewers.getFirst() ? c.drift : new ReplicaDriftGate())
-              .sample(now, fresh, gap),
-          "client_replica_divergence:"
-              + viewer.getUsername()
-              + ":"
-              + c.slot
-              + ":"
-              + String.format(Locale.ROOT, "%.2f", gap));
+              .sample(now, fresh, gap);
+      if (streetCase()) {
+        String warning =
+            streetReplicaDrift.sample(
+                viewers.indexOf(viewer), c.slot, viewer.getUsername(), diverged, gap, now);
+        if (warning != null) announce("CLIENT REPLICA DRIFT WARNING: " + warning);
+        if (streetReplicaDrift.warned()) scenarioOutcome = streetReplicaDrift.outcome();
+      } else {
+        require(
+            !diverged,
+            "client_replica_divergence:"
+                + viewer.getUsername()
+                + ":"
+                + c.slot
+                + ":"
+                + String.format(Locale.ROOT, "%.2f", gap));
+      }
     }
   }
 
@@ -1279,8 +1774,10 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
               && pairs.get(i).death.corpse != null
               && (!Boolean.FALSE.equals(row.rawget("corpse_present"))
                   || !Boolean.FALSE.equals(row.rawget("reanimated_present")))) return false;
-        } else if (!Boolean.TRUE.equals(row.rawget("actor_visible"))
-            || !actorOnly() && !Boolean.TRUE.equals(row.rawget("hunter_visible"))) return false;
+        } else if (!streetCase()
+            && (!Boolean.TRUE.equals(row.rawget("actor_visible"))
+                || !actorOnly() && !Boolean.TRUE.equals(row.rawget("hunter_visible"))))
+          return false;
       }
     }
     return true;
@@ -1293,7 +1790,9 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
     config.rawset("event", event.id());
     config.rawset("stage", stage);
     config.rawset("count", (double) definition.actors());
+    config.rawset("zombie_count", (double) (actorOnly() ? 0 : definition.actors()));
     config.rawset("actor_only", actorOnly());
+    config.rawset("street", streetCase());
     config.rawset("viewing_spots", (double) viewingSpots);
     var roster = LuaManager.platform.newTable();
     for (int i = 0; i < viewers.size(); i++)
@@ -1307,6 +1806,15 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
       row.rawset("actor", (double) c.token.slot());
       row.rawset("generation", (double) c.token.generation());
       row.rawset("hunter", (double) c.hunterId);
+      if (furnitureRestCase() && c.restSeat != null && c.restSeat.object().getSquare() != null) {
+        var targetSquare = c.restSeat.object().getSquare();
+        row.rawset("furniture_rest_target", c.restSeat.id());
+        row.rawset("furniture_rest_target_x", (double) targetSquare.x);
+        row.rawset("furniture_rest_target_y", (double) targetSquare.y);
+        row.rawset("furniture_rest_target_z", (double) targetSquare.z);
+        row.rawset("furniture_rest_target_index", (double) c.restSeat.object().getObjectIndex());
+        row.rawset("furniture_rest_target_sprite", c.restSeat.sprite());
+      }
       if (c.death != null && c.death.corpse != null) {
         row.rawset("corpse", c.death.corpseId);
         row.rawset("corpse_x", (double) c.death.corpse.getX());
@@ -1333,6 +1841,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
 
   public boolean cleanup() {
     GameHooks.ownThread();
+    long cleanupStartedAt = System.nanoTime();
     long now = System.nanoTime();
     interest();
     try {
@@ -1341,22 +1850,35 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
         stage("CLEANING");
         if (stride != null) stride.cancel();
         announce("Moving you away for cleanup. The next case waits for verified removal.");
-        for (Pair c : pairs) {
-          if (c.reuseWalk != null) c.reuseWalk.cancel();
-          if (c.locomotion != null) c.locomotion.cancel();
-          if (c.controller != null) c.controller.dispose();
-          if (c.replacementController != null) c.replacementController.dispose();
+      }
+      var allowance = new CleanupSlice(2, 1_000_000L);
+      for (Pair c : pairs) {
+        if (!cleanupDisposal.completed(c.slot)) {
+          if (!allowance.claim(c.token == null ? c.slot : c.token.slot())) return false;
+          cleanupDisposal.dispose(
+              c.slot,
+              () -> {
+                if (c.reuseWalk != null) c.reuseWalk.cancel();
+                if (c.locomotion != null) c.locomotion.cancel();
+                if (c.controller != null) c.controller.dispose();
+                if (c.replacementController != null) c.replacementController.dispose();
+              });
         }
       }
       if (pool == null || pairs.isEmpty() && resources.isEmpty()) {
         cleanupVerified = resources.isEmpty() && (pool == null || pool.occupied() == 0);
         return cleanupVerified;
       }
-      if (!clearViewers(now)) {
+      long relocationStarted = System.nanoTime();
+      boolean viewersClear = clearViewers(now);
+      cleanupRelocationWork.add(System.nanoTime() - relocationStarted);
+      if (!viewersClear) {
         heartbeat();
         return false;
       }
-      pool.tick(++tick, now);
+      long poolStarted = System.nanoTime();
+      pool.tick(++tick, now, allowance::claim);
+      cleanupPoolWork.add(System.nanoTime() - poolStarted);
       for (Pair c : pairs) {
         if (c.actor == null && c.token != null) c.actor = pool.body(c.token);
         if (c.actor != null && c.actor.isDead()) {
@@ -1446,6 +1968,10 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
             return false;
           release(c.hunterResource);
         }
+      if (street != null && !streetRestored) {
+        street.cleanup(pairs.getFirst().actor);
+        streetRestored = true;
+      }
       if (house != null && !houseRestored) {
         require(!pairs.isEmpty() && pairs.getFirst().actor != null, "house_cleanup_actor_missing");
         house.cleanup(pairs.getFirst().actor);
@@ -1458,9 +1984,10 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
           return false;
         }
       release(new EventResources.Resource(EventResources.Kind.TERRAIN, event.id() + ".geometry"));
-      pool.tick(++tick, now);
       for (Pair c : pairs)
         if (!c.retiring && !c.parked) {
+          require(cleanupDisposal.completed(c.slot), "controller_disposal_unconfirmed");
+          if (c.token == null || !allowance.claim(c.token.slot())) continue;
           if (c.token == null) {
             return false;
           }
@@ -1473,22 +2000,38 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
           if (!pool.retire(c.token)) return false;
           c.retiring = true;
         }
-      CivilianPool.Retired retired;
-      while ((retired = pool.pollRetired()) != null) {
-        var receipt = retired;
+      while (pool.peekRetired() != null) {
+        var receipt = pool.peekRetired();
+        if (!allowance.claim(receipt.token().slot())) break;
         Pair c =
             pairs.stream().filter(a -> receipt.token().equals(a.token)).findFirst().orElseThrow();
-        Path dir = directory.resolve("encounters").resolve(event.id());
-        Files.createDirectories(dir);
-        Files.write(
-            dir.resolve("resident-" + c.slot + ".bin"),
-            receipt.snapshot().bytes(),
-            StandardOpenOption.CREATE_NEW);
+        if (snapshotWriter == null) snapshotWriter = new CleanupSnapshotWriter();
+        var ticket =
+            snapshotWriter.submit(
+                directory
+                    .resolve("encounters")
+                    .resolve(event.id())
+                    .resolve("resident-" + c.slot + ".bin"),
+                receipt.snapshot());
+        if (ticket == null) break;
+        cleanupSnapshots.put(c.slot, new PendingSnapshot(pool.pollRetired(), ticket));
+      }
+      for (var iterator = cleanupSnapshots.entrySet().iterator(); iterator.hasNext(); ) {
+        var pending = iterator.next().getValue();
+        var receipt = pending.receipt();
+        if (!pending.ticket().done() || !allowance.claim(receipt.token().slot())) continue;
+        pending.ticket().verify(); // Failed persistence keeps the receipt and body owned.
+        Pair c =
+            pairs.stream().filter(a -> receipt.token().equals(a.token)).findFirst().orElseThrow();
+        long parkStarted = System.nanoTime();
         actors.park(receipt.token(), c.actor, receipt.snapshot());
+        cleanupParkWork.add(System.nanoTime() - parkStarted);
         c.parked = true;
         release(c.actorResource);
+        iterator.remove();
       }
       if (pool.occupied() != 0
+          || !cleanupSnapshots.isEmpty()
           || !pairs.stream().allMatch(c -> c.parked)
           || !EncounterCleanupGate.absent(
               GameServer.udpEngine.connections.size(),
@@ -1510,6 +2053,7 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
       }
       return false;
     } finally {
+      cleanupWork.add(System.nanoTime() - cleanupStartedAt);
       publishConfig();
     }
   }
@@ -1549,6 +2093,25 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
             .setSameActorReused(sameActorReused)
             .setControllerP95Ms(controllerWork.percentile(.95))
             .setControllerP99Ms(controllerWork.percentile(.99));
+    if (streetCase() && street != null) {
+      result
+          .setStreetTickP95Ms(streetTickWork.percentile(.95))
+          .setStreetTickP99Ms(streetTickWork.percentile(.99))
+          .setFrontageHouses(street.houses.size())
+          .setCompletedOutings(pairs.stream().mapToInt(c -> c.streetCycles).sum())
+          .setStreetElapsedSeconds(
+              activeAt == 0
+                  ? 0
+                  : (int) Math.max(0, (System.nanoTime() - activeAt) / 1_000_000_000L - 30));
+      for (var c : pairs)
+        if (c.controller != null) {
+          if ("RUN".equals(c.controller.gait()))
+            result.setRunningResidents(result.getRunningResidents() + 1);
+          else if ("WALK".equals(c.controller.gait()))
+            result.setWalkingResidents(result.getWalkingResidents() + 1);
+          else result.setWaitingResidents(result.getWaitingResidents() + 1);
+        }
+    }
     for (int seat = 0; seat < viewers.size(); seat++) {
       var viewer = viewers.get(seat);
       var report = viewerReport(viewer);
@@ -1585,6 +2148,27 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
           .setLifecycleFailure(d.failure)
           .setInventoryDigest(Objects.toString(d.fingerprint, ""));
     }
+    if (furnitureRestCase() && !pairs.isEmpty()) {
+      var c = pairs.getFirst();
+      var status = c.controller == null ? null : c.controller.nativeRestStatus();
+      result
+          .setFurnitureRestTarget(c.restSeat == null ? "" : c.restSeat.id())
+          .setFurnitureRestState(status == null ? "not_started" : status.state())
+          .setFurnitureRestPhase(status == null ? "approach" : status.phase())
+          .setFurnitureRestStopReason(status == null ? "" : status.reason())
+          .setFurnitureRestSeated(c.restSeated)
+          .setFurnitureRestExitConfirmed(c.restExitConfirmed)
+          .setFurnitureRestHomeReached(c.restHomeReached)
+          .setFurnitureRestInitialEndurance(c.restInitialEndurance)
+          .setFurnitureRestSeatedEndurance(c.restSeatEndurance)
+          .setFurnitureRestPeakEndurance(c.restPeakEndurance)
+          .setFurnitureRestPresentationQualified(restPresentationQualified(c))
+          .setFurnitureRestClientExitConfirmed(restClientExitConfirmed(c))
+          .setFurnitureRestSeatedSeconds(
+              c.restSeatedAt == 0
+                  ? 0
+                  : (int) Math.max(0, (c.restLastSeatedAt - c.restSeatedAt) / 1_000_000_000L));
+    }
     if (actors != null)
       result
           .setConstructed(actors.constructed)
@@ -1599,6 +2183,10 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
                 .setGeneration(c.token.generation())
                 .setHunter(c.hunterId)
                 .setReplicaPeakGap(c.drift.peak())
+                .setRawReplicaPeakGap(c.rawReplicaPeak)
+                .setReplicaComparable(c.replicaComparable)
+                .setReplicaRelevant(c.replicaRelevant)
+                .setReplicaPacketAgeMs(c.replicaPacketAgeMs)
                 .setState(c.controller == null ? stage : c.controller.state())
                 .setHunterTravelled(c.hunterTravel)
                 .setEscaped(c.escaped)
@@ -1625,6 +2213,28 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
               .setPerceptionDiagnostic(c.controller.perceptionDiagnostic())
               .setBufferedEdges(c.controller.bufferedSteps())
               .setRouteRevision(c.controller.routeRevision());
+        if (c.controller != null)
+          row.setNavigationDiagnostic(c.controller.routineNavigationSummary())
+              .setBlockingReason(c.controller.interruptReason())
+              .setPrefetchHits(c.controller.preparationHits)
+              .setPrefetchDiscards(c.controller.preparationDiscards);
+        if (furnitureRestCase() && c.restSeat != null && c.restSeat.object().getSquare() != null) {
+          var targetSquare = c.restSeat.object().getSquare();
+          var gate = viewers.isEmpty() ? null : c.restPresentation.get(viewers.getFirst());
+          row.setFurnitureRestTarget(c.restSeat.id())
+              .setFurnitureRestTargetX(targetSquare.x)
+              .setFurnitureRestTargetY(targetSquare.y)
+              .setFurnitureRestTargetZ(targetSquare.z)
+              .setFurnitureRestTargetIndex(c.restSeat.object().getObjectIndex())
+              .setFurnitureRestTargetSprite(c.restSeat.sprite())
+              .setFurnitureRestClientSeated(gate != null && gate.presentationQualified())
+              .setFurnitureRestClientAnimationStarted(
+                  gate != null && gate.animationStartedObserved())
+              .setFurnitureRestClientSeatedReports(gate == null ? 0 : gate.seatReports())
+              .setFurnitureRestClientSeatedSpanMs(gate == null ? 0 : gate.seatSpanMs())
+              .setFurnitureRestClientExitConfirmed(restClientExitConfirmed(c))
+              .setFurnitureRestClientExitReports(gate == null ? 0 : gate.exitReports());
+        }
         if (c.actor != null)
           row.setServerWalkModifier(c.actor.getVariableFloat("WalkSpeed", 0))
               .setPacketVariables(actors.packetVariables(c.actor));
@@ -1639,6 +2249,16 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
               .setClientVisibility(
                   Objects.toString(client.rawget("actor_visibility"), "unavailable"))
               .setClientAction(Objects.toString(client.rawget("actor_action"), ""))
+              .setClientRestObservationValid(
+                  Boolean.TRUE.equals(client.rawget("client_rest_observation_valid")))
+              .setClientIsSittingOnFurniture(
+                  Boolean.TRUE.equals(client.rawget("client_is_sitting_on_furniture")))
+              .setClientSitOnFurnitureStarted(
+                  Boolean.TRUE.equals(client.rawget("client_sit_on_furniture_started")))
+              .setClientSitObjectPresent(
+                  Boolean.TRUE.equals(client.rawget("client_sit_object_present")))
+              .setClientSitObjectSprite(
+                  Objects.toString(client.rawget("client_sit_object_sprite"), ""))
               .setClientReaction(Objects.toString(client.rawget("actor_reaction"), ""))
               .setClientHunterDiagnostic(Objects.toString(client.rawget("hunter_diagnostic"), ""));
           if (client.rawget("actor_walk_speed") instanceof Number n)
@@ -1647,6 +2267,15 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
             row.setClientRunModifier(n.doubleValue());
           if (client.rawget("actor_x") instanceof Number n) row.setClientX(n.doubleValue());
           if (client.rawget("actor_y") instanceof Number n) row.setClientY(n.doubleValue());
+          if (report.rawget("sample_ms") instanceof Number n) row.setClientSampleMs(n.longValue());
+          if (client.rawget("client_sit_object_x") instanceof Number n)
+            row.setClientSitObjectX((int) n.doubleValue());
+          if (client.rawget("client_sit_object_y") instanceof Number n)
+            row.setClientSitObjectY((int) n.doubleValue());
+          if (client.rawget("client_sit_object_z") instanceof Number n)
+            row.setClientSitObjectZ((int) n.doubleValue());
+          if (client.rawget("client_sit_object_index") instanceof Number n)
+            row.setClientSitObjectIndex((int) n.doubleValue());
         }
         result.addPairs(row);
       }
@@ -1688,6 +2317,23 @@ final class NativeEncounterBackend implements RuntimeSession.Backend {
                 .setP95Ms(entry.getValue().percentile(.95))
                 .setP99Ms(entry.getValue().percentile(.99))
                 .setMaxMs(entry.getValue().max / 1e6));
+    for (var entry :
+        Map.of(
+                "cleanup.total",
+                cleanupWork,
+                "cleanup.retirement",
+                cleanupPoolWork,
+                "cleanup.relocation",
+                cleanupRelocationWork,
+                "cleanup.parking",
+                cleanupParkWork)
+            .entrySet())
+      result.addTimings(
+          EncounterTiming.newBuilder()
+              .setComponent(entry.getKey())
+              .setP95Ms(entry.getValue().percentile(.95))
+              .setP99Ms(entry.getValue().percentile(.99))
+              .setMaxMs(entry.getValue().max / 1e6));
     return result.build();
   }
 }

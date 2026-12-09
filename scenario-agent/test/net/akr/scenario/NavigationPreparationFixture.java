@@ -38,7 +38,7 @@ final class NavigationPreparationFixture {
     }
     var store = new CivilianRoutePreparation(new CivilianNavigationSettings(3, 128, 1));
     store.expect(legs);
-    store.reject(legs.get(0), "rejected");
+    store.reject(legs.get(0), "NO_PATH:live_overlay_limit");
     ContinuousMovementFixture.check(
         store.entries().size() == 1 && store.next() == null, "rejected prefix drops successors");
     store.expect(legs);

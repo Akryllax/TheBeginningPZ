@@ -410,9 +410,9 @@ def test_path_watchdog_requires_real_progress_and_has_absolute_limit(lua):
         assert(r.requestPending and r.state=='WALK')
         M.tick(r,12,o);assert(r.state=='BLOCKED' and r.reason=='path_timeout')
         r=resident();o=observation();M.tick(r,0,o)
-        for now=1,19 do o.pathProgress=now;M.tick(r,now,o) end
+        for now=1,29 do o.pathProgress=now;M.tick(r,now,o) end
         assert(r.requestPending)
-        o.pathProgress=20;M.tick(r,20,o)
+        o.pathProgress=30;M.tick(r,30,o)
         assert(r.state=='BLOCKED' and r.reason=='path_timeout')
     """)
 
@@ -515,4 +515,175 @@ def test_unknown_arrival_does_not_authorize_next_routine_leg_or_stale_receipt(lu
             assert(r.goalPlan.phase==(stale and 0 or 1))
             assert(r.goalPlan.waitRemaining==2)
         end
+    """)
+
+
+def test_outing_repetition_preserves_facts_and_rejects_old_worker_plan(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        local steps={{kind='WALK',locomotion='RUN',target={x=10,y=5,z=0}},
+            {kind='WAIT',target={x=10,y=5,z=0},waitSeconds=7},
+            {kind='WALK',locomotion='WALK',target={x=5,y=5,z=0}}}
+        M.assignOuting(r,steps);steps[1].target.x=999
+        assert(r.goalPlan.steps[1].target.x==10)
+        local facts=r.goalPlan.facts;G.fallback(r)
+        assert(G.current(r).locomotion=='RUN')
+        for i=1,3 do assert(G.complete(r,G.current(r).id)) end
+        assert(G.finished(r));local revision=r.goalPlan.revision
+        r.goalPlan.outcomes={};M.assignOuting(r,r.goalPlan.steps)
+        assert(r.goalPlan.facts>facts and r.goalPlan.revision==revision)
+        local ok,why=G.accept(r,{resident_id='p',generation=1,based_on_revision=facts,
+            plan_revision=99,goal='civilian_outing',actions={}})
+        assert(not ok and why=='stale_plan')
+        G.fallback(r);assert(G.current(r).locomotion=='RUN' and r.goalPlan.revision>revision)
+    """)
+
+
+def test_outing_waits_have_independent_remaining_time_and_pause_on_reaction(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        M.assignOuting(r,{{kind='WAIT',target={x=5,y=5,z=0},waitSeconds=2},
+          {kind='WAIT',target={x=5,y=5,z=0},waitSeconds=5}})
+        G.fallback(r);local o=observation()
+        M.tick(r,0,o);M.tick(r,2.1,o);assert(r.goalPlan.phase==1)
+        r.goalPlan.outcomes={};M.tick(r,2.4,o);assert(r.goalPlan.waitRemaining==5)
+        o.reacting=true;M.tick(r,12,o);assert(r.goalPlan.phase==1)
+        o.reacting=false;M.tick(r,13,o);assert(r.goalPlan.waitRemaining==5)
+        M.tick(r,18.1,o);assert(G.finished(r))
+    """)
+
+
+def test_outing_validates_worker_suffix_gaits_and_bounded_milestones(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        local steps={{kind='WALK',locomotion='RUN',target={x=10,y=5,z=0}},
+            {kind='WAIT',target={x=10,y=5,z=0},waitSeconds=7}}
+        M.assignOuting(r,steps)
+        local p={resident_id='p',generation=1,based_on_revision=r.goalPlan.facts,
+            plan_revision=2,goal='civilian_outing',actions={
+              {id='a',kind=2,locomotion=2,target={x=10,y=5,z=0}},
+              {id='b',kind=1,locomotion=1,target={x=10,y=5,z=0}}}}
+        assert(not G.accept(r,p));p.actions[1].locomotion=3;assert(G.accept(r,p))
+        assert(r.goalPlan.actions[2].waitSeconds==7)
+        assert(not pcall(M.assignOuting,r,steps))
+        local bad=M.bind({},'bad',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        assert(not pcall(M.assignOuting,bad,{{kind='WAIT',target={x=5,y=5,z=0},waitSeconds=0/0}}))
+        assert(not pcall(M.assignOuting,bad,{{kind='DRIVE',target={x=5,y=5,z=0}}}))
+    """)
+
+
+def test_rest_outing_requires_concrete_seat_and_reports_native_action_status(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        local seat={kind='REST',target={x=5,y=5,z=0},targetId='chair-5-5',durationSeconds=57}
+        M.assignOuting(r,{seat})
+        local p={resident_id='p',generation=1,based_on_revision=r.goalPlan.facts,
+            plan_revision=2,goal='civilian_outing',actions={{id='rest-1',kind=4,
+            target={x=5,y=5,z=0},target_id='chair-5-5',duration_hours=57/3600}}}
+        assert(G.accept(r,p))
+        assert(G.current(r).kind=='REST' and G.current(r).targetId=='chair-5-5')
+        assert(G.current(r).durationSeconds==57)
+        local o=observation()
+        assert(#M.tick(r,0,o)==0 and r.state=='REST')
+        o.actionStatus={actionId='rest-1',state='running',phase='rest'}
+        assert(#M.tick(r,.2,o)==0 and r.state=='REST')
+        o.actionStatus={actionId='rest-1',state='completed',phase='done'}
+        assert(#M.tick(r,.4,o)==0 and G.finished(r))
+        assert(#r.goalPlan.outcomes==1 and r.goalPlan.outcomes[1].state=='completed')
+
+        local bad=M.bind({},'bad',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        assert(not pcall(M.assignOuting,bad,{{kind='REST',target={x=5,y=5,z=0},
+            targetId='',durationSeconds=60}}))
+        assert(not pcall(M.assignOuting,bad,{{kind='REST',target={x=5,y=5,z=0},
+            targetId='chair',durationSeconds=181}}))
+    """)
+
+
+def test_rest_rejects_stale_status_and_cancels_only_matching_action(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        M.assignOuting(r,{{kind='REST',target={x=10,y=5,z=0},
+            targetId='chair-10-5',durationSeconds=30}})
+        G.fallback(r)
+        local a=G.current(r);local o=observation()
+        o.restApproach={x=10,y=5,z=0}
+        o.actionStatus={actionId='old-rest',state='completed',phase='done'}
+        assert(find(M.tick(r,0,o),'navigate'))
+        assert(G.current(r)==a and #(r.goalPlan.outcomes or {})==0)
+        o.path={status='found',revision=r.revision,generation=r.generation,
+            route={{x=10,y=5,z=0}}}
+        assert(find(M.tick(r,.25,o),'follow') and r.moving);o.path=nil
+        o.actionStatus={actionId=a.id,state='cancelled',phase='done',reason='danger'}
+        local stopped=M.tick(r,.5,o)
+        assert(G.current(r)==nil and #r.goalPlan.outcomes==1)
+        assert(r.goalPlan.outcomes[1].state=='cancelled')
+        assert(find(stopped,'stop') and not r.moving and not r.requestPending)
+    """)
+
+
+def test_rest_diagonal_approach_keeps_movement_until_native_seating(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        M.assignOuting(r,{{kind='REST',target={x=20,y=5,z=0},
+            targetId='chair-20-5',durationSeconds=30}})
+        G.fallback(r);local a=G.current(r);local o=observation()
+        o.actionStatus={actionId=a.id,state='running',phase='approach',
+            approachX=20,approachY=5,approachZ=0}
+        local out=M.tick(r,0,o);local request=find(out,'navigate')
+        assert(request and request.target.x==20 and request.target.y==5)
+        assert(G.current(r)==a and #(r.goalPlan.outcomes or {})==0)
+        o.path={status='found',revision=r.revision,generation=r.generation,
+            route={{x=20,y=5,z=0}}}
+        local follow=find(M.tick(r,.25,o),'follow')
+        assert(follow and follow.gait=='WALK');o.path=nil
+        o.position={x=20.48,y=5.48,z=0}
+        local corner=M.tick(r,.5,o)
+        assert(#corner==0 and r.state=='WALK' and r.moving)
+        assert(G.current(r)==a and #(r.goalPlan.outcomes or {})==0)
+        o.position={x=20.42,y=5.42,z=0};o.actionStatus.phase='rest'
+        assert(#M.tick(r,.75,o)==0 and r.state=='REST' and not r.moving and not r.requestPending)
+        assert(G.current(r)==a and #(r.goalPlan.outcomes or {})==0)
+        o.actionStatus={actionId=a.id,state='completed',phase='done'}
+        M.tick(r,1,o);assert(G.finished(r))
+    """)
+
+
+def test_generic_rest_requires_a_committed_outing_seat(lua):
+    lua.execute("""
+        local G=require 'AKRResidents/Plan'
+        local r=M.bind({},'p',7,{x=5,y=5,z=0},{{x=10,y=5,z=0}},1)
+        local plan={resident_id='p',generation=1,based_on_revision=r.goalPlan.facts,
+            plan_revision=2,goal='civilian_routine',actions={
+              {id='walk-1',kind=2,locomotion=2,target={x=10,y=5,z=0}},
+              {id='rest-1',kind=4,target_id='chair',duration_hours=30/3600,
+                target={x=10,y=5,z=0}},
+              {id='walk-2',kind=2,locomotion=2,target={x=5,y=5,z=0}}}}
+        local ok,why=G.accept(r,plan)
+        assert(not ok and why=='rest_target_not_committed', tostring(ok)..':'..tostring(why))
+    """)
+
+
+def test_equivalent_path_failures_suspend_retries_until_geometry_changes(lua):
+    lua.execute("""
+        local r=resident();r.planEnabled=true
+        M.assignTravel(r,{x=10,y=5,z=0},'WALK');M.fallbackPlan(r)
+        local o=observation(false);o.geometryRevision=1
+        assert(find(M.tick(r,0,o),'navigate'))
+        for i=1,3 do
+            o.path={status='no_path',revision=r.revision,generation=r.generation}
+            M.tick(r,(i-1)*2+.25,o);o.path=nil
+            local commands=M.tick(r,i*2,o)
+            assert((find(commands,'navigate')~=nil)==(i<3))
+        end
+        assert(r.reason=='repeated_path_failure')
+        assert(not find(M.tick(r,10,o),'navigate'))
+        o.geometryRevision=2
+        assert(find(M.tick(r,12,o),'navigate'))
+        assert(r.navigationFailure==nil)
     """)

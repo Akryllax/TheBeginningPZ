@@ -1,6 +1,7 @@
 package net.akr.scenario;
 
 import java.net.*;
+import java.nio.ByteBuffer;
 import java.nio.channels.*;
 import java.nio.file.*;
 import java.util.*;
@@ -12,6 +13,7 @@ final class PedestrianRuntimeFixture {
     String id;
     int starts;
     boolean complete, removable = true;
+    List<ActorSample> sampleValues = List.of();
     final EventResources.Resource resource =
         new EventResources.Resource(EventResources.Kind.PEDESTRIAN, "actor");
 
@@ -36,7 +38,7 @@ final class PedestrianRuntimeFixture {
     }
 
     public List<ActorSample> samples() {
-      return List.of();
+      return sampleValues;
     }
   }
 
@@ -56,6 +58,21 @@ final class PedestrianRuntimeFixture {
         .addRoute(Point.newBuilder().setX(100).setY(100))
         .addRoute(Point.newBuilder().setX(110).setY(100))
         .build();
+  }
+
+  private static List<ActorSample> actorSamples(int count, int actionLength) {
+    String action = "a".repeat(actionLength);
+    var samples = new ArrayList<ActorSample>(count);
+    for (int i = 0; i < count; i++)
+      samples.add(
+          ActorSample.newBuilder()
+              .setId("actor-" + i)
+              .setOnlineId(i)
+              .setAction(action)
+              .setPathState("ready")
+              .setServerOwned(true)
+              .build());
+    return samples;
   }
 
   /** Actor cases route to their own adapter and keep gate-1 limits; zombie cases are unchanged. */
@@ -270,14 +287,79 @@ final class PedestrianRuntimeFixture {
 
     Path folder = RuntimeTestPaths.directory("rt-");
     Path socket = folder.resolve("runtime.sock");
-    try (RuntimeSocket server =
-        new RuntimeSocket(socket, new RuntimeSession("world", "epoch", new Fake()))) {
+    Fake socketBackend = new Fake();
+    RuntimeSession socketRuntime = new RuntimeSession("world", "epoch", socketBackend);
+    try (RuntimeSocket server = new RuntimeSocket(socket, socketRuntime)) {
       try (SocketChannel client = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
         client.configureBlocking(false);
         RuntimeSocket.writeFrame(
             client, request("hello").setOperation(Request.Operation.HELLO).build().toByteArray());
-        Reply reply = Reply.parseFrom(RuntimeSocket.readFrame(client));
+        Reply reply = Reply.parseFrom(RuntimeSocket.readReplyFrame(client));
         check(reply.getAccepted() && reply.getEpoch().equals("epoch"), "real UDS roundtrip");
+      }
+      Reply submitted;
+      try (SocketChannel client = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
+        client.configureBlocking(false);
+        RuntimeSocket.writeFrame(
+            client,
+            request("socket-submit")
+                .setOperation(Request.Operation.SUBMIT)
+                .setPedestrian(definition())
+                .build()
+                .toByteArray());
+        submitted = Reply.parseFrom(RuntimeSocket.readReplyFrame(client));
+      }
+      check(submitted.getAccepted(), "UDS submit for bounded status reply");
+      socketBackend.sampleValues = actorSamples(32, 700);
+      socketRuntime.tick();
+      try (SocketChannel client = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
+        client.configureBlocking(false);
+        RuntimeSocket.writeFrame(
+            client,
+            request("large-status")
+                .setOperation(Request.Operation.STATUS)
+                .setEventId(submitted.getEventId())
+                .build()
+                .toByteArray());
+        Reply large = Reply.parseFrom(RuntimeSocket.readReplyFrame(client));
+        check(
+            large.getSerializedSize() > RuntimeSocket.MAX_REQUEST_FRAME
+                && large.getSerializedSize() <= RuntimeSocket.MAX_REPLY_FRAME
+                && large.getActorsCount() == 32,
+            "32-actor status reply above request limit");
+      }
+      socketBackend.sampleValues = actorSamples(32, 9000);
+      Thread.sleep(110);
+      socketRuntime.tick();
+      try (SocketChannel client = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
+        client.configureBlocking(false);
+        RuntimeSocket.writeFrame(
+            client,
+            request("oversized-status")
+                .setOperation(Request.Operation.STATUS)
+                .setEventId(submitted.getEventId())
+                .build()
+                .toByteArray());
+        Reply boundedError = Reply.parseFrom(RuntimeSocket.readReplyFrame(client));
+        check(
+            boundedError.getCode().equals("reply_too_large")
+                && !boundedError.getAccepted()
+                && boundedError.getWorld().equals("world")
+                && boundedError.getEpoch().equals("epoch")
+                && boundedError.getRequestId().equals("oversized-status"),
+            "oversized reply returns identified bounded error");
+      }
+      try (SocketChannel client = SocketChannel.open(UnixDomainSocketAddress.of(socket))) {
+        client.configureBlocking(false);
+        ByteBuffer header = ByteBuffer.allocate(4).putInt(RuntimeSocket.MAX_REQUEST_FRAME + 1);
+        header.flip();
+        PlannerTransport.transfer(client, header, true);
+        client.shutdownOutput();
+        try {
+          RuntimeSocket.readReplyFrame(client);
+          throw new AssertionError("oversized request was accepted");
+        } catch (java.io.IOException expected) {
+        }
       }
     } finally {
       Files.deleteIfExists(socket.resolveSibling("runtime.sock.lock"));
@@ -286,6 +368,6 @@ final class PedestrianRuntimeFixture {
     actors();
     System.out.println(
         "Pedestrian runtime fixtures passed: typed definitions, retries, queue/cancel, cleanup"
-            + " gating, actor routing and real private UDS");
+            + " gating, actor routing, bounded 32-actor UDS replies and request frame limit");
   }
 }

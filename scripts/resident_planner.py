@@ -1,5 +1,6 @@
 """Run the project-local worker inside its disposable game's security/IPC namespace."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,20 @@ def start(root, target, world):
         raise RuntimeError("Build and bundle the project C++ planner first")
     if (target / "ipc/npc.sock").exists():
         raise RuntimeError("Existing planner socket retained; use a fresh disposable world")
+    properties = {}
+    for line in (target / "scenario.properties").read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith(("#", "!")):
+            key, value = line.split("=", 1)
+            properties[key.strip()] = value.strip()
+    workers = int(properties.get("npc.navigation.workers", "4"))
+    cache_mb = int(properties.get("npc.navigation.cache_mb", "64"))
+    io_threads = int(properties.get("npc.navigation.io_threads", "1"))
+    spec_setting = properties.get("npc.prefetch.max_running_jobs")
+    speculative_jobs = int(spec_setting) if spec_setting is not None else min(1, workers - 1)
+    if not 1 <= workers <= 8 or not 1 <= cache_mb <= 512 or not 1 <= io_threads <= 2:
+        raise ValueError("Navigation worker/cache/I/O configuration is outside its bounded range")
+    if speculative_jobs < 0 or speculative_jobs > 2 or speculative_jobs > workers - 1:
+        raise ValueError("Speculative worker jobs must be 0..2 and at most workers-1")
     command = [
         "/opt/npc-runtime/lib64/ld-linux-x86-64.so.2",
         "--library-path",
@@ -38,8 +53,26 @@ def start(root, target, world):
         "--rules",
         "/opt/npc-runtime/opt/akr/rules",
         "--workers",
-        "2",
+        str(workers),
+        "--map-cache-mb",
+        str(cache_mb),
+        "--map-io-threads",
+        str(io_threads),
+        "--speculative-jobs",
+        str(speculative_jobs),
     ]
+    if (manifest.parent / "pedestrian-map/manifest.pb").exists():
+        map_root = manifest.parent / "pedestrian-map"
+        summary = json.loads((map_root / "summary.json").read_text())
+        identity = summary["identity"]
+        if len(identity) != 64 or any(c not in "0123456789abcdef" for c in identity):
+            raise RuntimeError("Invalid bundled pedestrian map identity")
+        provenance = json.loads((map_root / identity / "provenance.json").read_text())
+        with (root / "data/game-files/java/projectzomboid.jar").open("rb") as source:
+            installed = hashlib.file_digest(source, "sha256").hexdigest()
+        if installed != provenance.get("game_jar_sha256"):
+            raise RuntimeError("Pedestrian map belongs to another game build; rebake before launch")
+        command.extend(["--pedestrian-map", "/opt/npc-runtime/opt/akr/pedestrian-map/manifest.pb"])
     _podman(
         root,
         "exec",

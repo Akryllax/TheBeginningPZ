@@ -40,7 +40,7 @@ K.Dispatch.on(
             or args.stage ~= c.stage
             or type(args.pairs) ~= "table"
             or #args.pairs ~= #c.pairs
-            or #args.pairs > 4
+            or #args.pairs > (c.street == true and 32 or 4)
         then
             return
         end
@@ -115,6 +115,33 @@ K.Dispatch.on(
             row.actor_action = tostring(r.actor_action or ""):sub(1, 80)
             row.actor_reaction = tostring(r.actor_reaction or ""):sub(1, 80)
             row.hunter_diagnostic = tostring(r.hunter_diagnostic or ""):sub(1, 200)
+            if expected.furniture_rest_target ~= nil then
+                row.client_rest_observation_valid = r.client_rest_observation_valid == true
+                row.client_is_sitting_on_furniture = r.client_is_sitting_on_furniture == true
+                row.client_sit_on_furniture_started = r.client_sit_on_furniture_started == true
+                row.client_sit_object_present = r.client_sit_object_present == true
+                for _, key in ipairs({
+                    "client_sit_object_x",
+                    "client_sit_object_y",
+                    "client_sit_object_z",
+                    "client_sit_object_index",
+                }) do
+                    local value = r[key]
+                    if
+                        type(value) == "number"
+                        and value == math.floor(value)
+                        and value >= -1
+                        and value <= 100000
+                    then
+                        row[key] = value
+                    else
+                        row[key] = -1
+                    end
+                end
+                row.client_sit_object_sprite = type(r.client_sit_object_sprite) == "string"
+                        and r.client_sit_object_sprite:sub(1, 256)
+                    or ""
+            end
             rows[i] = row
         end
         local report = {
@@ -123,6 +150,12 @@ K.Dispatch.on(
             event = c.event,
             stage = c.stage,
             received_ms = now,
+            sample_ms = type(args.sample_ms) == "number"
+                    and args.sample_ms == args.sample_ms
+                    and args.sample_ms >= 0
+                    and args.sample_ms < 100000000000000
+                    and args.sample_ms
+                or 0,
             pairs = rows,
         }
         AKREncounterReports[p:getUsername()] = report

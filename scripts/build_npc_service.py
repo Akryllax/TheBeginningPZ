@@ -75,6 +75,17 @@ def bundle(binary: Path):
     shutil.copy2(binary, temporary / "usr/local/bin/akr-npc-service")
     (temporary / "opt/akr").mkdir(parents=True)
     shutil.copytree(ROOT / "npc-service/rules", temporary / "opt/akr/rules")
+    pedestrian = ROOT / "artifacts/pedestrian-map/data"
+    if (pedestrian / "manifest.pb").is_file():
+        # Private derived game data: local runtime only, never part of a public mod package.
+        identity = json.loads((pedestrian / "summary.json").read_text())["identity"]
+        if len(identity) != 64 or any(c not in "0123456789abcdef" for c in identity):
+            raise RuntimeError("Invalid active pedestrian generation")
+        destination = temporary / "opt/akr/pedestrian-map"
+        destination.mkdir()
+        for name in ("manifest.pb", "summary.json"):
+            shutil.copy2(pedestrian / name, destination / name)
+        shutil.copytree(pedestrian / identity, destination / identity)
     # Preserve loader and library paths exactly; this bundle does not depend on
     # the libc version of a guessed container distribution.
     dependencies = run("ldd", binary, capture_output=True, text=True).stdout
@@ -149,6 +160,12 @@ def main():
         run(
             "python3",
             ROOT / "npc-service/tests/wire_test.py",
+            "--binary",
+            build / "akr-npc-service",
+        )
+        run(
+            "python3",
+            ROOT / "npc-service/tests/streaming_wire_test.py",
             "--binary",
             build / "akr-npc-service",
         )

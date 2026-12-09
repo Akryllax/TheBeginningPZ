@@ -21,6 +21,34 @@ public final class NativeCivilianGeometry {
     }
   }
 
+  /** Live occupancy plus declared freestanding physics props omitted by pedestrian flags. */
+  static boolean solidOccupancy(IsoGridSquare square) {
+    return square == null
+        || square.has(IsoFlagType.solid)
+        || square.has(IsoFlagType.solidtrans)
+        || square.has(IsoFlagType.water)
+        || square.has(IsoFlagType.WallSE)
+        || physicalProp(square);
+  }
+
+  private static boolean physicalProp(IsoGridSquare square) {
+    var objects = square.getObjects();
+    // Unknown oversized tiles fail closed; never scan an arbitrary object list on the game thread.
+    if (objects.size() > 32) return true;
+    for (int i = 0; i < objects.size(); i++) {
+      var object = objects.get(i);
+      var p = object.getProperties();
+      if (p != null
+          && net.akr.scenario.npc.core.CivilianMovementPolicy.physicalProp(
+              p.has("PhysicsShape") ? p.get("PhysicsShape") : null,
+              p.has("PhysicsMesh") ? p.get("PhysicsMesh") : null,
+              p.get("MoveType"),
+              p.has("StopCar"),
+              object.getSprite() == null ? null : object.getSprite().getName())) return true;
+    }
+    return false;
+  }
+
   public static Passage classify(IsoPlayer actor, Tile from, Tile to) {
     GameHooks.ownThread();
     IsoGridSquare a = ServerMap.instance.getGridSquare(from.x(), from.y(), from.z());
@@ -75,6 +103,7 @@ public final class NativeCivilianGeometry {
     }
     boolean clear =
         b.TreatAsSolidFloor()
+            && !solidOccupancy(b)
             && !PolygonalMap2.instance.lineClearCollide(
                 from.x() + .5f,
                 from.y() + .5f,

@@ -22,7 +22,8 @@ end
 -- Travel is a committed one-milestone goal, not a shortened house routine.
 function G.finished(r)
     local g = G.ensure(r)
-    return g.phase >= (g.goal == "civilian_travel" and 1 or 3)
+    return g.phase
+        >= (g.goal == "civilian_outing" and #g.steps or g.goal == "civilian_travel" and 1 or 3)
 end
 function G.assignTravel(r, target, gait)
     local g = G.ensure(r)
@@ -51,11 +52,89 @@ function G.assignTravel(r, target, gait)
     g.locomotion = gait
     r.planEnabled = true
 end
+-- Rearm only a completed outing (or an unstarted initial goal), retaining monotonic facts/revisions.
+function G.assignOuting(r, steps)
+    local g = G.ensure(r)
+    assert(r.life ~= "DEAD" and r.state ~= "TERMINAL", "terminal_resident")
+    assert(not G.current(r) and (G.finished(r) or g.revision == 0), "goal_already_started")
+    assert(type(steps) == "table" and #steps >= 1 and #steps <= 6, "outing_steps")
+    for _, step in ipairs(steps) do
+        assert(step.kind == "WALK" or step.kind == "WAIT" or step.kind == "REST", "outing_kind")
+        assert(
+            step.kind ~= "WALK" or step.locomotion == "WALK" or step.locomotion == "RUN",
+            "outing_gait"
+        )
+        if step.kind == "REST" then
+            local targetId = step.targetId or step.target_id
+            local seconds = step.durationSeconds or step.duration_seconds
+            assert(type(targetId) == "string" and #targetId > 0 and #targetId <= 160, "rest_target")
+            assert(
+                type(seconds) == "number"
+                    and seconds == seconds
+                    and seconds == math.floor(seconds)
+                    and seconds >= 1
+                    and seconds <= 180,
+                "rest_duration"
+            )
+            step.targetId, step.durationSeconds = targetId, seconds
+        end
+        for _, key in ipairs({ "x", "y", "z" }) do
+            local v = step.target and step.target[key]
+            assert(type(v) == "number" and v == v and math.abs(v) < 1000000, "outing_target")
+        end
+        assert(
+            step.target.x >= 0
+                and step.target.x <= 100000
+                and step.target.y >= 0
+                and step.target.y <= 100000
+                and step.target.z >= -32
+                and step.target.z <= 32
+                and step.target.z == math.floor(step.target.z),
+            "outing_target"
+        )
+        local seconds = step.waitSeconds or 0
+        assert(
+            type(seconds) == "number" and seconds == seconds and seconds >= 0 and seconds <= 90,
+            "outing_wait"
+        )
+    end
+    g.steps = P.copy(steps)
+    g.goal, g.phase, g.cursor, g.actions, g.status = "civilian_outing", 0, 1, {}, "needs_plan"
+    g.facts = g.facts + 1
+    g.activity = P.copy(steps[1].target)
+    r.planEnabled, r.planWaitAt, r.planWaitAction, r.planRequestedAt = true, nil, nil, nil
+end
 local function gait(a)
     if type(a.locomotion) == "number" then
         return ({ [1] = "IDLE", [2] = "WALK", [3] = "RUN" })[a.locomotion]
     end
     return a.locomotion
+end
+local function actionKind(a)
+    return type(a.kind) == "number"
+            and ({ [1] = "WAIT", [2] = "WALK", [3] = "EAT", [4] = "REST", [19] = "COLLECT" })[a.kind]
+        or a.kind
+end
+local function targetId(a)
+    return a.targetId or a.target_id
+end
+local function restSeconds(a)
+    local seconds = a.durationSeconds or a.duration_seconds
+    if seconds ~= nil then
+        return seconds
+    end
+    local hours = a.durationHours or a.duration_hours
+    if type(hours) ~= "number" then
+        return nil
+    end
+    local converted = hours * 3600
+    if converted == converted and math.abs(converted) < math.huge then
+        local nearest = math.floor(converted + 0.5)
+        if math.abs(converted - nearest) <= 0.000001 then
+            return nearest
+        end
+    end
+    return converted
 end
 function G.current(r)
     local g = G.ensure(r)
@@ -87,21 +166,49 @@ function G.accept(r, p)
             [1] = { activityKind, "WALK" },
             [2] = { "WALK" },
         })[g.phase]
-    if #p.actions ~= #expected then
+    if g.goal == "civilian_outing" then
+        expected = {}
+        for i = g.phase + 1, #g.steps do
+            expected[#expected + 1] = g.steps[i].kind
+        end
+    end
+    if not expected or #p.actions ~= #expected then
         return false, "routine_shape"
     end
+    if g.goal ~= "civilian_outing" then
+        for _, action in ipairs(p.actions) do
+            if action.kind == "REST" or action.kind == 4 then
+                return false, "rest_target_not_committed"
+            end
+        end
+    end
     for i, a in ipairs(p.actions) do
-        local kind = type(a.kind) == "number"
-                and ({ [1] = "WAIT", [2] = "WALK", [19] = "COLLECT" })[a.kind]
-            or a.kind
+        local kind = actionKind(a)
         local target = g.goal == "civilian_travel" and g.activity
             or (expected[i] == "WAIT" or expected[i] == "COLLECT") and g.activity
             or (i == #expected and g.home or g.activity)
+        local milestone = (g.goal == "civilian_outing" and g.steps[g.phase + i]) or nil
+        if milestone then
+            target = milestone.target
+        end
+        local kindMatches = kind == expected[i]
+        local expectedTargetId = milestone and (milestone.targetId or milestone.target_id)
+        local expectedDuration = milestone
+            and (milestone.durationSeconds or milestone.duration_seconds)
+        local actualTargetId = targetId(a)
+        local actualDuration = kind == "REST" and restSeconds(a) or nil
         if
-            kind ~= expected[i]
+            not kindMatches
             or type(a.id) ~= "string"
             or #a.id > 160
             or (g.goal == "civilian_travel" and gait(a) ~= g.locomotion)
+            or (milestone and kind == "WALK" and gait(a) ~= milestone.locomotion)
+            or (kind == "REST" and (type(actualTargetId) ~= "string" or #actualTargetId == 0 or #actualTargetId > 160))
+            or (kind == "REST" and (type(actualDuration) ~= "number" or actualDuration ~= actualDuration or actualDuration < 1 or actualDuration > 180 or actualDuration ~= math.floor(
+                actualDuration
+            )))
+            or (expectedTargetId ~= nil and actualTargetId ~= expectedTargetId)
+            or (expectedDuration ~= nil and actualDuration ~= expectedDuration)
             or not a.target
             or a.target.x ~= target.x
             or a.target.y ~= target.y
@@ -111,10 +218,22 @@ function G.accept(r, p)
         end
     end
     g.actions = P.copy(p.actions)
-    for _, a in ipairs(g.actions) do
+    for i, a in ipairs(g.actions) do
+        if g.goal == "civilian_outing" then
+            local step = g.steps[g.phase + i]
+            a.waitSeconds = step.waitSeconds or 0
+            if step.kind == "REST" then
+                a.targetId = step.targetId or step.target_id
+                a.durationSeconds = step.durationSeconds or step.duration_seconds
+            end
+        end
         a.locomotion = gait(a) or ((a.kind == 2 or a.kind == "WALK") and "WALK" or "IDLE")
         if type(a.kind) == "number" then
-            a.kind = ({ [1] = "WAIT", [2] = "WALK", [19] = "COLLECT" })[a.kind]
+            a.kind = actionKind(a)
+        end
+        if a.kind == "REST" then
+            a.targetId = targetId(a)
+            a.durationSeconds = restSeconds(a)
         end
     end
     g.cursor = 1
@@ -142,7 +261,18 @@ function G.fallback(r)
             locomotion = kind == "WALK" and (g.locomotion or "WALK") or "IDLE",
         }
     end
-    if g.goal == "civilian_travel" then
+    if g.goal == "civilian_outing" then
+        for i = g.phase + 1, #g.steps do
+            local step = g.steps[i]
+            add(step.kind, step.target)
+            local a = g.actions[#g.actions]
+            a.locomotion, a.waitSeconds = step.locomotion or "IDLE", step.waitSeconds or 0
+            if step.kind == "REST" then
+                a.targetId = step.targetId or step.target_id
+                a.durationSeconds = step.durationSeconds or step.duration_seconds
+            end
+        end
+    elseif g.goal == "civilian_travel" then
         add("WALK", g.activity)
     else
         if g.phase == 0 then

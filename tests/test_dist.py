@@ -15,6 +15,20 @@ SPEC.loader.exec_module(dist)
 
 
 class DistributionTests(unittest.TestCase):
+    def test_original_map_derivatives_are_not_distributed(self):
+        manifest = {
+            "files": {
+                "opt/akr/pedestrian-map/manifest.pb": "private",
+                "opt/akr/pedestrian-map/generation/0.nav": "private",
+                "usr/local/bin/akr-npc-service": "original",
+            }
+        }
+        self.assertEqual(
+            dist.distributable_runtime(manifest)["files"],
+            {"usr/local/bin/akr-npc-service": "original"},
+        )
+        self.assertEqual(len(manifest["files"]), 3)
+
     def test_symlink_cannot_import_secret(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

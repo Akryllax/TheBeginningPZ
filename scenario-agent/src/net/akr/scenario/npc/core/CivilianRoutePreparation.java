@@ -15,7 +15,11 @@ public final class CivilianRoutePreparation {
       Tile goal,
       long geometry) {}
 
-  public record Entry(Leg leg, List<Step> route, String status) {
+  public record Entry(Leg leg, List<Step> route, String status, String reason) {
+    public Entry(Leg leg, List<Step> route, String status) {
+      this(leg, route, status, "");
+    }
+
     public Entry {
       route = List.copyOf(route);
     }
@@ -38,14 +42,18 @@ public final class CivilianRoutePreparation {
     entries.clear();
     for (var pair : ordered.entrySet()) {
       entries.put(pair.getKey(), pair.getValue());
-      if (Set.of("rejected", "budget").contains(pair.getValue().status())) break;
+      if (terminal(pair.getValue().status())) break;
     }
+  }
+
+  private static boolean terminal(String status) {
+    return status.equals("budget") || status.startsWith("rejected");
   }
 
   /** Nearest missing leg; a failed prefix prevents speculation beyond it. */
   public Leg next() {
     for (Entry e : entries.values()) {
-      if (e.status().equals("rejected") || e.status().equals("budget")) return null;
+      if (terminal(e.status())) return null;
       if (!e.status().equals("ready")) return e.leg();
     }
     return null;
@@ -80,7 +88,9 @@ public final class CivilianRoutePreparation {
     boolean suffix = false;
     for (Leg key : new ArrayList<>(entries.keySet())) {
       if (key.equals(leg)) {
-        entries.put(key, new Entry(key, List.of(), reason));
+        entries.put(
+            key,
+            new Entry(key, List.of(), reason.equals("budget") ? "budget" : "rejected", reason));
         suffix = true;
       } else if (suffix) entries.remove(key);
     }

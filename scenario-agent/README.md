@@ -210,3 +210,26 @@ native test with the requested startup depth; `prefetch=0` tests disabled prepar
 The usual four-body pool is preserved between fixture rounds. Headless results do
 not establish visual or two-client acceptance. Failed fixtures attempt exact cleanup;
 uncertain ownership remains in the failure receipt and the preserved world.
+
+
+### Street stabilization: activities and successor plans
+
+`npc.plan_prefetch.depth=1` controls whole successor plans independently of route-leg
+`npc.prefetch.depth`; supported range is 0..2. Future plans use remaining worker capacity,
+share speculative permits with path preparation, and have no effects or seat reservations.
+Promotion requires the exact resident/generation, facts, geometry, origin and completed
+predecessor. Sent cancellations retain permits until the worker's terminal response.
+`npc.navigation.workers` defaults to4 (1..8); the shared speculative limit defaults to1,
+is at most2 and workers-1, and is disabled with one worker.
+
+`npc.resident.rest.minimum_seconds=8` and `npc.resident.rest.maximum_seconds=30` bound
+native furniture rest (maximum180). A committed REST names a real bound chair/sofa;
+unsupported furniture does not become a standing wait. Exact seat ownership survives
+uncertain exit. Native sitting restores endurance, with no sleep/fatigue claim.
+
+Use `./dayone civilian-headless rest` for exact-seat entry/recovery/exit and same-body
+reuse, and `./dayone civilian-headless navigation-check` for real loaded obstacle and
+opposing-door checks. `./dayone civilian-headless cleanup-check` injects a partial
+setup failure and requires all four exact bodies reconciled before passing.
+Unavailable required fixtures are failures, not passes. Client
+pose, visible collision parity and multiple viewers still need watched qualification.

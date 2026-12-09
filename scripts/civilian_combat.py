@@ -13,7 +13,14 @@ def dispatch(m, args):
 
     args, viewers = spectator_options.parse(args)
     action = args[0] if args else "status"
-    if action in {"lifecycle-create", "encounter-create", "run", "cancel", "record-feedback"}:
+    if action in {
+        "street-create",
+        "lifecycle-create",
+        "encounter-create",
+        "run",
+        "cancel",
+        "record-feedback",
+    }:
         import civilian_encounter
 
         return civilian_encounter.dispatch(m, args)

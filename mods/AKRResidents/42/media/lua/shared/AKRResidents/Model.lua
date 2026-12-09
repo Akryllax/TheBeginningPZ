@@ -16,6 +16,10 @@ end
 local function distance(a, b)
     return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2)
 end
+local function sameRestApproach(position, target)
+    return math.floor(position.z) == math.floor(target.z)
+        and math.sqrt((position.x - target.x) ^ 2 + (position.y - target.y) ^ 2) <= 0.6
+end
 function M.new(id, seed, position, anchors)
     assert(
         type(id) == "string" and #id > 0 and type(seed) == "number" and seed == math.floor(seed),
@@ -62,7 +66,50 @@ local function interrupt(r, out, state, policy)
     r.moving = false
     emit(r, out, "stop", { cancellation = policy or "INTERRUPT_NOW" })
 end
-local function navigate(r, out, now, escape)
+-- Suppression is scoped to a durable routine leg and observed origin/geometry, not a timer.
+local function failureContext(r, geometry)
+    local a = r.planEnabled and G.current(r)
+    if not a or (a.kind ~= "WALK" and a.kind ~= "REST") then
+        return nil
+    end
+    return table.concat({
+        r.generation,
+        a.id,
+        math.floor(r.position.x),
+        math.floor(r.position.y),
+        r.position.z,
+        geometry or 0,
+    }, ":")
+end
+local function failedPath(r, status)
+    if status == "stale" then
+        r.navigationFailure = nil
+        return
+    end
+    local context = failureContext(r, r.navigationGeometry)
+    if not context or r.state == "FLEE" then
+        return
+    end
+    local key = context .. ":" .. status
+    local prior = r.navigationFailure
+    r.navigationFailure = {
+        key = key,
+        context = context,
+        count = prior and prior.key == key and prior.count + 1 or 1,
+    }
+end
+local function navigate(r, out, now, escape, targetOverride)
+    local failed = r.navigationFailure
+    if
+        not escape
+        and failed
+        and failed.count >= 3
+        and failed.context == failureContext(r, r.navigationGeometry)
+    then
+        r.state, r.reason = "BLOCKED", "repeated_path_failure"
+        r.nextRepath = now + 1
+        return
+    end
     r.revision = r.revision + 1
     r.requestPending = true
     r.requestAt = now
@@ -81,7 +128,9 @@ local function navigate(r, out, now, escape)
         r.plannedThreats = P.copy(r.threats or {})
     else
         local action = r.planEnabled and G.current(r)
-        local target = action and action.target or r.anchors[random(r, #r.anchors)]
+        local target = targetOverride
+            or action and action.target
+            or r.anchors[random(r, #r.anchors)]
         emit(r, out, "navigate", {
             mode = "roam",
             origin = P.copy(r.position),
@@ -199,6 +248,13 @@ function M.tick(r, now, observation)
     end
     r.lastKnown = now
     r.position = point(o.position)
+    r.navigationGeometry = o.navigationRevision or o.geometryRevision or 0
+    if
+        r.navigationFailure
+        and r.navigationFailure.context ~= failureContext(r, r.navigationGeometry)
+    then
+        r.navigationFailure = nil
+    end
     local threats = {}
     -- The observation producer must use a rotating local-square cursor; this is a bounded frame.
     assert(#(o.threats or {}) <= 32, "threat_observation_budget")
@@ -238,18 +294,23 @@ function M.tick(r, now, observation)
     then
         r.requestPending = false
         if reply.status == "found" then
+            r.navigationFailure = nil
             r.moving = true
             r.followRevision = reply.revision
+            local action = r.planEnabled and G.current(r)
+            local gait = r.state == "FLEE" and "RUN"
+                or action and action.kind == "REST" and "WALK"
+                or action and action.locomotion
+                or "WALK"
             emit(r, out, "follow", {
                 route = P.copy(reply.route),
                 mode = r.state,
-                gait = r.state == "FLEE" and "RUN"
-                    or (r.planEnabled and G.current(r) and G.current(r).locomotion)
-                    or "WALK",
+                gait = gait,
             })
         elseif r.moving and o.routeSafe == true then
             r.nextRepath = now + 0.5
         else
+            failedPath(r, reply.status)
             r.resumeState = r.state
             interrupt(r, out, "BLOCKED")
             r.reason = reply.status
@@ -266,8 +327,15 @@ function M.tick(r, now, observation)
     end
     if
         r.requestPending
-        and (now - (r.pathProgressAt or r.requestAt) >= 5 or now - r.requestAt >= 20)
+        and (
+            (
+                o.pathStage ~= "SOLVING"
+                and o.pathStage ~= "WAITING_MAP"
+                and now - (r.pathProgressAt or r.requestAt) >= 5
+            ) or now - r.requestAt >= 30
+        )
     then
+        failedPath(r, "path_timeout")
         r.resumeState = r.state
         interrupt(r, out, "BLOCKED")
         r.reason = "path_timeout"
@@ -336,6 +404,65 @@ function M.tick(r, now, observation)
         })
         return out
     end
+    local currentAction = r.planEnabled and G.current(r)
+    if currentAction and currentAction.kind == "REST" then
+        r.planWaitAt = nil
+        local status = o.actionStatus
+        if type(status) == "table" and status.actionId == currentAction.id then
+            if status.state == "completed" then
+                G.complete(r, currentAction.id)
+                r.state, r.reason = "IDLE", nil
+                return out
+            end
+            if status.state == "failed" or status.state == "cancelled" then
+                G.cancelCurrent(r, status.state, status.reason or "rest_interrupted")
+                if r.moving or r.requestPending then
+                    interrupt(r, out, "IDLE")
+                end
+                r.state, r.reason = "IDLE", status.reason
+                return out
+            end
+            if status.state == "uncertain" or status.phase ~= "approach" then
+                r.state = "REST"
+                r.reason = status.state == "uncertain" and status.reason or nil
+                r.moving, r.requestPending = false, false
+                return out
+            end
+        end
+        local approach = o.restApproach
+        if
+            type(approach) ~= "table"
+            or type(approach.x) ~= "number"
+            or type(approach.y) ~= "number"
+            or type(approach.z) ~= "number"
+        then
+            approach = type(status) == "table"
+                    and status.actionId == currentAction.id
+                    and type(status.approachX) == "number"
+                    and type(status.approachY) == "number"
+                    and type(status.approachZ) == "number"
+                    and { x = status.approachX, y = status.approachY, z = status.approachZ }
+                or currentAction.target
+        end
+        local arrived = o.arrivedRevision ~= nil
+            and o.arrivedRevision == r.followRevision
+            and r.moving
+        if arrived then
+            r.moving = false
+        end
+        if sameRestApproach(r.position, approach) then
+            r.state, r.reason, r.moving = "REST", nil, false
+            return out
+        end
+        r.state = "WALK"
+        r.reason = nil
+        if not r.moving and not r.requestPending then
+            navigate(r, out, now, false, approach)
+        elseif r.moving and o.routeRefresh and now >= r.nextRepath then
+            navigate(r, out, now, false, approach)
+        end
+        return out
+    end
     if (o.arrivedRevision ~= nil and o.arrivedRevision == r.followRevision) and r.moving then
         r.moving = false
         if r.state == "WALK" then
@@ -392,6 +519,10 @@ function M.tick(r, now, observation)
             return out
         end
         if a.kind == "WAIT" then
+            if G.ensure(r).goal == "civilian_outing" and r.planWaitAction ~= a.id then
+                G.ensure(r).waitRemaining = a.waitSeconds or 0
+                r.planWaitAction, r.planWaitAt = a.id, nil
+            end
             if r.planWaitAt then
                 G.ensure(r).waitRemaining =
                     math.max(0, G.ensure(r).waitRemaining - (now - r.planWaitAt))
@@ -458,6 +589,10 @@ function M.bind(state, id, seed, position, anchors, generation)
 end
 function M.fallbackPlan(r)
     G.fallback(r)
+    return r
+end
+function M.assignOuting(r, steps)
+    G.assignOuting(r, steps)
     return r
 end
 function M.assignTravel(r, target, gait)

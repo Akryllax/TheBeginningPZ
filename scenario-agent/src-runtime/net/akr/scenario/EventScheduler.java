@@ -80,7 +80,7 @@ final class EventScheduler {
   private static final class Event {
     final String id;
     final Definition definition;
-    final EventResources resources = new EventResources();
+    final EventResources resources;
     Phase phase = Phase.QUEUED;
     Phase outcome = Phase.COMPLETED;
     boolean cancel;
@@ -89,6 +89,12 @@ final class EventScheduler {
     Event(String id, Definition definition) {
       this.id = id;
       this.definition = definition;
+      resources =
+          new EventResources(
+              definition.encounter() != null
+                  && definition.encounter().scenario()
+                      == net.akr.scenario.protocol.RuntimeControl.CivilianEncounterCase.Scenario
+                          .STREET_ROUTINE);
     }
 
     View view() {

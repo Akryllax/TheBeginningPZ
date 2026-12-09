@@ -55,6 +55,11 @@ public final class CivilianPerception {
 
   /** budget counts object pages, not whole lists. At most eight candidates per page. */
   public Observation sample(Tile position, int budget, long now) {
+    return sample(position, budget, now, Long.MAX_VALUE);
+  }
+
+  /** Stop between native pages when the shared game-thread budget is consumed. */
+  public Observation sample(Tile position, int budget, long now, long deadline) {
     if (origin == null
         || origin.z() != position.z()
         || (origin.distance(position) > 12 || (completedCycle && origin.distance(position) > 2))) {
@@ -63,6 +68,7 @@ public final class CivilianPerception {
       known = false;
       cycleStarted = now;
     }
+    known = known && now - cycleStarted <= 3_000_000_000L;
     completedCycle = false;
     sampleUnloaded = false;
     seen.entrySet()
@@ -74,7 +80,7 @@ public final class CivilianPerception {
                 rejection = expired ? "memory_expired" : "remembered_out_of_range";
               return expired || far;
             });
-    for (int i = 0; i < budget; i++) {
+    for (int i = 0; i < budget && System.nanoTime() < deadline; i++) {
       Tile tile =
           new Tile(origin.x() + cursor % 25 - 12, origin.y() + cursor / 25 - 12, origin.z());
       Page page = source.read(tile, offset, 8);

@@ -25,6 +25,15 @@ public final class NativeCivilianInjuries {
   private final CivilianPool.Token token;
   private final IsoPlayer actor;
   public int attempts, damagingHits, packets;
+  // Update probes count explicit calls; contact/reach count candidates; LOS counts in-range calls.
+  // Reach excludes LOS, and bookkeeping is the residual after the other five disjoint timings.
+  final ProbeTiming unconditionalUpdateWork = new ProbeTiming();
+  final ProbeTiming perHitUpdateWork = new ProbeTiming();
+  final ProbeTiming bookkeepingWork = new ProbeTiming();
+  final ProbeTiming contactWork = new ProbeTiming();
+  final ProbeTiming reachWork = new ProbeTiming();
+  final ProbeTiming losWork = new ProbeTiming();
+  private long sampledNanos;
 
   public record Contact(
       CivilianPool.Token token,
@@ -80,45 +89,74 @@ public final class NativeCivilianInjuries {
 
   public void tick(List<IsoZombie> nearby, long now) {
     GameHooks.ownThread();
-    if (nearby.size() > 32) throw new IllegalArgumentException("bite_observation_budget");
-    if (pool.body(token) != actor || actor.isDead()) {
-      dispose();
-      return;
-    }
-    var owners =
-        Collections.newSetFromMap(new IdentityHashMap<zombie.core.raknet.UdpConnection, Boolean>());
-    watchers.put(this, owners);
-    entries
-        .keySet()
-        .removeIf(
-            z ->
-                !nearby.contains(z)
-                    || z.isDead()
-                    || ServerMap.instance.zombieMap.get(z.getOnlineID()) != z);
-    for (IsoZombie z : nearby) {
-      if (actor.isDead()) break;
-      if (z.isDead()
-          || z.getOnlineID() < 0
-          || ServerMap.instance.zombieMap.get(z.getOnlineID()) != z) continue;
-      var entry = entries.get(z);
-      if (entry == null || entry.id() != z.getOnlineID()) {
-        entry = new Entry(z.getOnlineID(), new CivilianBite());
-        entries.put(z, entry);
+    long started = System.nanoTime();
+    sampledNanos = 0;
+    try {
+      if (nearby.size() > 32) throw new IllegalArgumentException("bite_observation_budget");
+      if (pool.body(token) != actor || actor.isDead()) {
+        dispose();
+        return;
       }
-      var owner = z.getOwner();
-      boolean fresh =
-          owner != null
-              && owner.isFullyConnected()
-              && z.lastRemoteUpdate >= 0
-              && z.lastRemoteUpdate <= 600;
-      if (owner != null) owners.add(owner);
-      boolean attack = "attack".equalsIgnoreCase(z.getRealState());
-      if (entry.bite().contact(now, owner, attack, fresh, z.getTarget() == actor && reachable(z))) {
-        apply(z);
-        ownReaction(now);
+      var owners =
+          Collections.newSetFromMap(
+              new IdentityHashMap<zombie.core.raknet.UdpConnection, Boolean>());
+      watchers.put(this, owners);
+      entries
+          .keySet()
+          .removeIf(
+              z ->
+                  !nearby.contains(z)
+                      || z.isDead()
+                      || ServerMap.instance.zombieMap.get(z.getOnlineID()) != z);
+      for (IsoZombie z : nearby) {
+        if (actor.isDead()) break;
+        if (z.isDead()
+            || z.getOnlineID() < 0
+            || ServerMap.instance.zombieMap.get(z.getOnlineID()) != z) continue;
+        var entry = entries.get(z);
+        if (entry == null || entry.id() != z.getOnlineID()) {
+          entry = new Entry(z.getOnlineID(), new CivilianBite());
+          entries.put(z, entry);
+        }
+        var owner = z.getOwner();
+        boolean fresh =
+            owner != null
+                && owner.isFullyConnected()
+                && z.lastRemoteUpdate >= 0
+                && z.lastRemoteUpdate <= 600;
+        if (owner != null) owners.add(owner);
+        boolean attack = "attack".equalsIgnoreCase(z.getRealState());
+        long reachStarted = System.nanoTime();
+        long beforeReachSamples = sampledNanos;
+        boolean reachable;
+        try {
+          reachable = z.getTarget() == actor && reachable(z);
+        } finally {
+          long reachElapsed = System.nanoTime() - reachStarted;
+          long losElapsed = sampledNanos - beforeReachSamples;
+          recordDuration(reachWork, Math.max(0, reachElapsed - losElapsed));
+        }
+        long contactStarted = System.nanoTime();
+        boolean contact;
+        try {
+          contact = entry.bite().contact(now, owner, attack, fresh, reachable);
+        } finally {
+          record(contactWork, contactStarted);
+        }
+        if (contact) {
+          apply(z);
+          ownReaction(now);
+        }
       }
+      long updateStarted = System.nanoTime();
+      try {
+        actor.getBodyDamage().Update();
+      } finally {
+        record(unconditionalUpdateWork, updateStarted);
+      }
+    } finally {
+      bookkeepingWork.add(Math.max(0, System.nanoTime() - started - sampledNanos));
     }
-    actor.getBodyDamage().Update();
   }
 
   public void dispose() {
@@ -132,16 +170,22 @@ public final class NativeCivilianInjuries {
         || actor.isOnFloor()
         || Math.abs(actor.getZ() - z.getZ()) > .1
         || Math.hypot(actor.getX() - z.getX(), actor.getY() - z.getY()) > 1.15) return false;
-    var sight =
-        LosUtil.lineClear(
-            actor.getCell(),
-            (int) Math.floor(actor.getX()),
-            (int) Math.floor(actor.getY()),
-            (int) actor.getZ(),
-            (int) Math.floor(z.getX()),
-            (int) Math.floor(z.getY()),
-            (int) z.getZ(),
-            false);
+    long started = System.nanoTime();
+    LosUtil.TestResults sight;
+    try {
+      sight =
+          LosUtil.lineClear(
+              actor.getCell(),
+              (int) Math.floor(actor.getX()),
+              (int) Math.floor(actor.getY()),
+              (int) actor.getZ(),
+              (int) Math.floor(z.getX()),
+              (int) Math.floor(z.getY()),
+              (int) z.getZ(),
+              false);
+    } finally {
+      record(losWork, started);
+    }
     return sight == LosUtil.TestResults.Clear;
   }
 
@@ -151,7 +195,12 @@ public final class NativeCivilianInjuries {
     attempts++;
     actor.setAttackedBy(z);
     actor.getBodyDamage().AddRandomDamageFromZombie(z, null, -1);
-    actor.getBodyDamage().Update();
+    long updateStarted = System.nanoTime();
+    try {
+      actor.getBodyDamage().Update();
+    } finally {
+      record(perHitUpdateWork, updateStarted);
+    }
     boolean damaged = wounds() > wounds || actor.getBodyDamage().getHealth() < health - .01f;
     if (damaged) {
       damagingHits++;
@@ -191,5 +240,14 @@ public final class NativeCivilianInjuries {
     for (var part : actor.getBodyDamage().getBodyParts())
       if (part.bitten() || part.scratched() || part.isCut() || part.deepWounded()) n++;
     return n;
+  }
+
+  private void record(ProbeTiming timing, long started) {
+    recordDuration(timing, System.nanoTime() - started);
+  }
+
+  private void recordDuration(ProbeTiming timing, long nanos) {
+    timing.add(nanos);
+    sampledNanos += nanos;
   }
 }

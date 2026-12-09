@@ -714,12 +714,21 @@ public final class ServerActors implements RuntimeSession.Backend {
 
   /** The stock character-state message a player's own client would send, authored for an Actor. */
   private void sendState(IsoPlayer player, State state, State.Stage stage) {
+    sendResidentState(player, state, stage);
+  }
+
+  /** Send a stock state transition for a server-owned resident body. */
+  static void sendResidentState(IsoPlayer player, State state, State.Stage stage) {
+    GameHooks.ownThread();
     for (UdpConnection connection : GameServer.udpEngine.connections) {
       if (connection == null
           || !connection.isFullyConnected()
           || !connection.isRelevantTo(player.getX(), player.getY())) continue;
       INetworkPacket.send(connection, PacketType.State, player, state, stage);
-      slot.statePackets++;
+      if (instance != null
+          && instance.slot != null
+          && instance.slot.body != null
+          && instance.slot.body.player == player) instance.slot.statePackets++;
     }
   }
 

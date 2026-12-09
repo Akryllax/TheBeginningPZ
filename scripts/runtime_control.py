@@ -10,7 +10,8 @@ import struct
 import sys
 import uuid
 
-MAX_FRAME = 16384
+MAX_REQUEST_FRAME = 16 * 1024
+MAX_REPLY_FRAME = 256 * 1024
 
 
 def protocol(root):
@@ -35,7 +36,7 @@ def receive(sock, size):
 
 def exchange(path, request, pb):
     payload = request.SerializeToString()
-    if not 0 < len(payload) <= MAX_FRAME:
+    if not 0 < len(payload) <= MAX_REQUEST_FRAME:
         raise ValueError("Request frame exceeds runtime limit")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
         channel.settimeout(5)
@@ -52,7 +53,7 @@ def exchange(path, request, pb):
             channel.connect(address)
         channel.sendall(struct.pack("!I", len(payload)) + payload)
         (size,) = struct.unpack("!I", receive(channel, 4))
-        if not 0 < size <= MAX_FRAME:
+        if not 0 < size <= MAX_REPLY_FRAME:
             raise ValueError("Reply frame exceeds runtime limit")
         reply = pb.Reply.FromString(receive(channel, size))
     if reply.version != 1 or reply.request_id != request.request_id:
@@ -91,7 +92,7 @@ def dispatch(root: Path, args):
             from google.protobuf.json_format import ParseDict
 
             source = Path(args[2])
-            if source.stat().st_size > MAX_FRAME:
+            if source.stat().st_size > MAX_REQUEST_FRAME:
                 raise ValueError("Definition exceeds runtime limit")
             definition = json.loads(source.read_text())
             if "civilian_encounter" in definition:

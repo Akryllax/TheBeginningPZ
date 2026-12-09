@@ -34,6 +34,15 @@ local function trim(value, maximum)
     return #text > maximum and text:sub(1, maximum - 3) .. "..." or text
 end
 local palette = { { 0.15, 0.9, 1 }, { 1, 0.82, 0.2 }, { 0.78, 0.55, 1 }, { 0.35, 1, 0.45 } }
+for i = 5, 32 do
+    local angle = i * 2.3999632297
+    palette[i] = {
+        0.55 + 0.35 * math.cos(angle),
+        0.55 + 0.35 * math.cos(angle + 2.094),
+        0.55 + 0.35 * math.cos(angle + 4.189),
+    }
+end
+
 local Overlay = ISPanel:derive("AKRNpcDebugOverlay")
 local Panel = ISCollapsableWindow:derive("AKRNpcDebugPanel")
 local function player()
@@ -73,6 +82,24 @@ local function routeOK(route, maximum)
         end
     end
     return true
+end
+local function pointOK(point)
+    return type(point) == "table" and finite(point.x) and finite(point.y) and finite(point.z)
+end
+local function blockedText(detail)
+    if type(detail) ~= "table" then
+        return nil
+    end
+    return "BLOCKED | stage "
+        .. tostring(detail.stage or "unknown")
+        .. " | edge "
+        .. tostring(detail.edgeText or "none")
+        .. " | obstacle "
+        .. tostring(detail.obstacle or "unknown")
+        .. " | wait "
+        .. tostring(detail.wait or "unknown")
+        .. " | recovery "
+        .. tostring(detail.recovery or "unknown")
 end
 local function line(ui, x1, y1, x2, y2, c, alpha)
     if D.drawn >= math.min(512, D.actorLimit or 512) then
@@ -164,6 +191,23 @@ local function legLabel(ui, route, label, color, offset)
     ui:drawText(label, x + 5, y + 1, 0, 0, 0, 1, UIFont.Small)
     ui:drawText(label, x + 4, y, color[1], color[2], color[3], 1, UIFont.Small)
 end
+local function failedGoalLabel(ui, failure)
+    local point = failure.goal
+    if not pointOK(point) and type(failure.route) == "table" then
+        point = failure.route[#failure.route]
+    end
+    if not pointOK(point) or math.floor(point.z) ~= math.floor(player():getZ()) then
+        return
+    end
+    local x, y = project(point)
+    if x < 0 or x > ui.width or y < 0 or y > ui.height then
+        return
+    end
+    local label = "FAILED " .. tostring(failure.stage or "path") .. ": " .. tostring(failure.reason)
+    ui:drawRect(x - 3, y - 3, 6, 6, 1, 1, 0.15, 0.15)
+    ui:drawText(label, x + 5, y + 1, 0, 0, 0, 1, UIFont.Small)
+    ui:drawText(label, x + 4, y, 1, 0.2, 0.2, 1, UIFont.Small)
+end
 function Overlay:prerender() end -- No fullscreen panel background.
 function Overlay:render()
     if not D.enabled or not player() or getTimestampMs() - D.received > 2500 then
@@ -223,7 +267,10 @@ function Overlay:render()
                     end
                     if D.rejected then
                         for _, rejected in ipairs(detail.rejections or {}) do
-                            path(self, rejected.route, 2, { 1, 0.15, 0.15 }, 1, true)
+                            if #(rejected.route or {}) >= 2 then
+                                path(self, rejected.route, 2, { 1, 0.15, 0.15 }, 1, true)
+                            end
+                            failedGoalLabel(self, rejected)
                         end
                     end
                 end
@@ -347,6 +394,10 @@ function Panel:prerender()
                     r.reason ~= "" and ("  Reason: " .. r.reason)
                         or ("  Goal: " .. tostring(r.goal))
                 )
+                local blockage = blockedText(r.blockedDetail)
+                if blockage then
+                    text("  " .. blockage, { 1, 0.35, 0.3 })
+                end
                 y = y + 5
             else
                 card(
@@ -361,6 +412,43 @@ function Panel:prerender()
                 )
                 if r.reason ~= "" then
                     text("Reason: " .. r.reason, { 1, 0.7, 0.3 })
+                end
+                local blockage = blockedText(r.blockedDetail)
+                if blockage then
+                    text(blockage, { 1, 0.35, 0.3 })
+                    text(
+                        "  movementFailure "
+                            .. tostring(r.blockedDetail.movementFailure or "none")
+                            .. " | traversal "
+                            .. tostring(r.blockedDetail.traversalReason or "none"),
+                        { 1, 0.5, 0.35 }
+                    )
+                end
+                text("Navigation: " .. tostring(r.pathStage or "unknown"))
+                if r.activity then
+                    text(
+                        "Activity: "
+                            .. tostring(r.activity.kind)
+                            .. " / "
+                            .. tostring(r.activity.phase)
+                            .. " / "
+                            .. tostring(r.activity.state)
+                    )
+                end
+                if r.nextPlan then
+                    text("Next plan: " .. tostring(r.nextPlan))
+                end
+                if r.worker then
+                    local workers = r.worker:match("workers=[^ ]+ queued=[^ ]+")
+                    local hits = r.worker:match("map_hits=[^ ]+ misses=[^ ]+ loads=[^ ]+")
+                    local memory = r.worker:match("cache_bytes=[^ ]+ loading_bytes=[^ ]+")
+                    text("Worker (last receipt): " .. (workers or "unavailable"))
+                    if hits then
+                        text(hits)
+                    end
+                    if memory then
+                        text(memory)
+                    end
                 end
                 text("PLAN  (top to bottom)")
                 for i, action in ipairs(r.actions or {}) do
@@ -401,7 +489,19 @@ function Panel:prerender()
                 )
                 if D.rejected then
                     for _, rejection in ipairs(r.rejections or {}) do
-                        text("REJECTED: " .. rejection.reason, { 1, 0.3, 0.3 })
+                        local goal = rejection.goal
+                        local target = pointOK(goal)
+                                and string.format(" goal %.1f,%.1f,%.0f", goal.x, goal.y, goal.z)
+                            or ""
+                        text(
+                            "REJECTED ["
+                                .. tostring(rejection.stage or "path")
+                                .. "]"
+                                .. target
+                                .. ": "
+                                .. rejection.reason,
+                            { 1, 0.3, 0.3 }
+                        )
                     end
                 end
             end
@@ -478,7 +578,7 @@ K.Dispatch.on(
             or args.sequence < 1
             or args.sequence ~= math.floor(args.sequence)
             or type(args.rows) ~= "table"
-            or #args.rows > 4
+            or #args.rows > 32
         then
             return
         end
@@ -492,7 +592,7 @@ K.Dispatch.on(
                 or #r.id > 160
                 or type(r.actor) ~= "number"
                 or r.actor < 4096
-                or r.actor > 4099
+                or r.actor > 4127
                 or r.actor ~= math.floor(r.actor)
                 or type(r.generation) ~= "number"
                 or r.generation < 1
@@ -504,7 +604,7 @@ K.Dispatch.on(
                 or #r.action > 160
                 or type(r.reason) ~= "string"
                 or #r.reason > 1000
-                or (r.rejections and (type(r.rejections) ~= "table" or #r.rejections > 2))
+                or (r.rejections and (type(r.rejections) ~= "table" or #r.rejections > 4))
                 or (r.actions and (type(r.actions) ~= "table" or #r.actions > 6))
                 or type(r.future) ~= "table"
                 or #r.future > 6
@@ -513,6 +613,37 @@ K.Dispatch.on(
             end
             if r.route and not routeOK(r.route, 128) then
                 return
+            end
+            if r.blockedDetail then
+                local b = r.blockedDetail
+                if
+                    type(b) ~= "table"
+                    or type(b.stage) ~= "string"
+                    or #b.stage > 64
+                    or type(b.edgeText) ~= "string"
+                    or #b.edgeText > 128
+                    or type(b.obstacle) ~= "string"
+                    or #b.obstacle > 128
+                    or type(b.wait) ~= "string"
+                    or #b.wait > 64
+                    or type(b.recovery) ~= "string"
+                    or #b.recovery > 128
+                    or type(b.movementFailure) ~= "string"
+                    or #b.movementFailure > 128
+                    or type(b.traversalReason) ~= "string"
+                    or #b.traversalReason > 128
+                    or (b.failedGoal and not pointOK(b.failedGoal))
+                    or (
+                        b.edge
+                        and (
+                            type(b.edge) ~= "table"
+                            or not pointOK(b.edge.from)
+                            or not pointOK(b.edge.to)
+                        )
+                    )
+                then
+                    return
+                end
             end
             for _, f in ipairs(r.future) do
                 if
@@ -544,7 +675,21 @@ K.Dispatch.on(
                     type(j) ~= "table"
                     or type(j.reason) ~= "string"
                     or #j.reason > 320
+                    or type(j.stage) ~= "string"
+                    or #j.stage > 64
+                    or type(j.obstacle) ~= "string"
+                    or #j.obstacle > 128
+                    or (j.ageMs and (not finite(j.ageMs) or j.ageMs < 0))
                     or not routeOK(j.route, 32)
+                    or (j.goal and not pointOK(j.goal))
+                    or (
+                        j.failedEdge
+                        and (
+                            type(j.failedEdge) ~= "table"
+                            or not pointOK(j.failedEdge.from)
+                            or not pointOK(j.failedEdge.to)
+                        )
+                    )
                 then
                     return
                 end
@@ -565,7 +710,7 @@ K.Dispatch.on(
             activeIds[r.id] = true
             local color = D.colors[r.id]
             if not color or used[color] then
-                for i = 1, 4 do
+                for i = 1, #palette do
                     if not used[i] then
                         color = i
                         break
@@ -574,7 +719,8 @@ K.Dispatch.on(
             end
             D.colors[r.id] = color
             used[color] = true
-            if args.detail and args.selected == D.selected and shown(r.actor) then
+            if args.detail and args.selected == D.selected and shown(r.actor) and r.route then
+                r.detailReceived = getTimestampMs()
                 D.detailRows[r.actor] = r
             end
             local detail = D.detailRows[r.actor]
@@ -593,7 +739,11 @@ K.Dispatch.on(
             end
         end
         for actor, detail in pairs(D.detailRows) do
-            if not activeIds[detail.id] or not shown(actor) then
+            if
+                not activeIds[detail.id]
+                or not shown(actor)
+                or getTimestampMs() - (detail.detailReceived or 0) > 2500
+            then
                 D.detailRows[actor] = nil
             end
         end

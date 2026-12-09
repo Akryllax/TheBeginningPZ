@@ -3,6 +3,7 @@ package net.akr.scenario;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.function.Consumer;
+import net.akr.scenario.npc.core.CivilianMovementPolicy;
 import net.akr.scenario.npc.core.CivilianPool;
 import net.akr.scenario.npc.core.MovementTransition;
 import org.joml.Vector2f;
@@ -36,9 +37,39 @@ public final class NativeCivilianActors implements CivilianPool.Port<IsoPlayer> 
     }
   }
 
+  record ReplicaMovementStatus(
+      boolean relevant,
+      long ageNanos,
+      float x,
+      float y,
+      float z,
+      float predictedX,
+      float predictedY,
+      float predictedZ,
+      float direction,
+      float speed,
+      double predictionDistance,
+      long sentAtNanos) {}
+
+  private record LastMovement(
+      long sentAtNanos,
+      float x,
+      float y,
+      float z,
+      float predictedX,
+      float predictedY,
+      float predictedZ,
+      float direction,
+      float speed,
+      double predictionDistance) {}
+
+  private static final int MAX_TRACKED_CONNECTIONS = 64;
+
   private static final class Binding {
     final CivilianPool.Token token;
     final Set<Long> announced = new HashSet<>();
+    final LinkedHashMap<Long, LastMovement> lastSentByConnection =
+        new LinkedHashMap<>(8, .75f, true);
     final MovementTransition transition = new MovementTransition();
     float targetBlend, lastWireDirection;
     boolean packetUrgent;
@@ -343,7 +374,7 @@ public final class NativeCivilianActors implements CivilianPool.Port<IsoPlayer> 
     body.setSprinting(false);
     Binding b = owned.get(body);
     if (b != null) {
-      b.packetUrgent |= b.gait != Gait.IDLE;
+      b.packetUrgent |= b.gait != Gait.IDLE || b.commandedSpeed > 0 || b.wireMovement;
       b.gait = Gait.IDLE;
       b.commandedSpeed = 0;
       b.transition.reset();
@@ -375,6 +406,77 @@ public final class NativeCivilianActors implements CivilianPool.Port<IsoPlayer> 
         : b.wireMovement ? "WalkSpeed=" + b.wireWalk + ",WalkInjury=" + b.wireInjury : "stationary";
   }
 
+  ReplicaMovementStatus replicaMovementStatus(IsoPlayer body, UdpConnection connection) {
+    GameHooks.ownThread();
+    Binding b = owned.get(body);
+    boolean relevant = b != null && !b.retiring && relevantTo(body, connection);
+    LastMovement sent =
+        b == null || connection == null
+            ? null
+            : b.lastSentByConnection.get(connection.getConnectedGUID());
+    if (sent == null)
+      return new ReplicaMovementStatus(
+          relevant,
+          Long.MAX_VALUE,
+          Float.NaN,
+          Float.NaN,
+          Float.NaN,
+          Float.NaN,
+          Float.NaN,
+          Float.NaN,
+          Float.NaN,
+          Float.NaN,
+          0,
+          0);
+    long now = System.nanoTime();
+    return new ReplicaMovementStatus(
+        relevant,
+        Math.max(0, now - sent.sentAtNanos()),
+        sent.x(),
+        sent.y(),
+        sent.z(),
+        sent.predictedX(),
+        sent.predictedY(),
+        sent.predictedZ(),
+        sent.direction(),
+        sent.speed(),
+        sent.predictionDistance(),
+        sent.sentAtNanos());
+  }
+
+  private static boolean relevantTo(IsoPlayer body, UdpConnection connection) {
+    return connection != null
+        && connection.isFullyConnected()
+        && connection.isRelevantTo(body.getX(), body.getY())
+        && body.checkCanSeeClient(connection);
+  }
+
+  private static void rememberMovement(
+      Binding binding, UdpConnection connection, PlayerPacket packet) {
+    long guid = connection.getConnectedGUID();
+    if (!binding.lastSentByConnection.containsKey(guid)
+        && binding.lastSentByConnection.size() >= MAX_TRACKED_CONNECTIONS) {
+      var oldest = binding.lastSentByConnection.keySet().iterator();
+      oldest.next();
+      oldest.remove();
+    }
+    var prediction = packet.prediction;
+    double distance = prediction.type == 1 ? (prediction.distance & 0xff) / 8.0 : 0;
+    binding.lastSentByConnection.put(
+        guid,
+        new LastMovement(
+            System.nanoTime(),
+            prediction.x,
+            prediction.y,
+            prediction.z,
+            (float) (prediction.x + Math.cos(prediction.direction) * distance),
+            (float) (prediction.y + Math.sin(prediction.direction) * distance),
+            prediction.z,
+            prediction.direction,
+            prediction.type == 1 ? prediction.speed : 0,
+            distance));
+  }
+
   public String movementFailure(IsoPlayer body) {
     Binding b = owned.get(body);
     return b == null ? "unowned" : b.movementFailure;
@@ -388,6 +490,26 @@ public final class NativeCivilianActors implements CivilianPool.Port<IsoPlayer> 
   public double commandedSpeed(IsoPlayer body) {
     Binding b = owned.get(body);
     return b == null ? 0 : b.commandedSpeed;
+  }
+
+  private static boolean staticCorridorClear(IsoPlayer body, float targetX, float targetY, int z) {
+    var cells =
+        CivilianMovementPolicy.corridorCells(body.getX(), body.getY(), targetX, targetY, z, 64);
+    if (cells.isEmpty()) return false;
+    for (var tile : cells)
+      if (NativeCivilianGeometry.solidOccupancy(
+          ServerMap.instance.getGridSquare(tile.x(), tile.y(), tile.z()))) return false;
+    return true;
+  }
+
+  static boolean collisionClear(IsoPlayer body, float targetX, float targetY, int z) {
+    GameHooks.ownThread();
+    if (!staticCorridorClear(body, targetX, targetY, z)) return false;
+    if (PolygonalMap2.instance.lineClearCollide(
+        body.getX(), body.getY(), targetX, targetY, z, null, false, true)) return false;
+    Vector2f resolved =
+        PolygonalMap2.instance.resolveCollision(body, targetX, targetY, new Vector2f());
+    return CivilianMovementPolicy.collisionResolved(targetX, targetY, resolved.x, resolved.y);
   }
 
   public double movementSpeed(IsoPlayer body, Gait requested) {
@@ -625,6 +747,7 @@ public final class NativeCivilianActors implements CivilianPool.Port<IsoPlayer> 
           || dest.HasStairs()
           || body.getSquare().HasStairs()
           || !dest.TreatAsSolidFloor()
+          || !staticCorridorClear(body, nx, ny, (int) body.getZ())
           || PolygonalMap2.instance.lineClearCollide(
               x, y, nx, ny, (int) body.getZ(), null, false, true)) {
         b.movementFailure = "native_line_or_floor";
@@ -632,7 +755,7 @@ public final class NativeCivilianActors implements CivilianPool.Port<IsoPlayer> 
         return false;
       }
       Vector2f resolved = PolygonalMap2.instance.resolveCollision(body, nx, ny, new Vector2f());
-      if (Math.hypot(resolved.x - nx, resolved.y - ny) > .01) {
+      if (!CivilianMovementPolicy.collisionResolved(nx, ny, resolved.x, resolved.y)) {
         b.movementFailure = "native_collision:" + resolved.x + "," + resolved.y;
         stop(body);
         return false;
@@ -691,10 +814,7 @@ public final class NativeCivilianActors implements CivilianPool.Port<IsoPlayer> 
       packet.disconnected = false;
       packet.hitVehicleId.set(null);
       for (UdpConnection connection : GameServer.udpEngine.connections) {
-        if (connection == null
-            || !connection.isFullyConnected()
-            || !connection.isRelevantTo(p.x, p.y)
-            || !body.checkCanSeeClient(connection)) continue;
+        if (!relevantTo(body, connection)) continue;
         if (b.announced.add(connection.getConnectedGUID()))
           GameServer.sendPlayerConnected(body, connection);
         var type = PacketTypes.PacketType.PlayerUpdateReliable;
@@ -702,6 +822,7 @@ public final class NativeCivilianActors implements CivilianPool.Port<IsoPlayer> 
         type.doPacket(writer);
         packet.write(writer);
         type.send(connection);
+        rememberMovement(b, connection, packet);
         b.packets++;
         replicationPackets++;
       }

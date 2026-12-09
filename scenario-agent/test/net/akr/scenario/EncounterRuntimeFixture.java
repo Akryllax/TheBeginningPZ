@@ -97,6 +97,24 @@ final class EncounterRuntimeFixture {
       throw new AssertionError("routine crowd accepted");
     } catch (IllegalArgumentException expected) {
     }
+    var rest =
+        routine.toBuilder()
+            .setScenario(CivilianEncounterCase.Scenario.FURNITURE_REST)
+            .setActors(1)
+            .setTimeoutSeconds(300)
+            .build();
+    assert rest.getScenario().getNumber() == 10;
+    assert EncounterDefinition.from(rest).timeoutSeconds() == 300;
+    try {
+      EncounterDefinition.from(rest.toBuilder().setActors(4).build());
+      throw new AssertionError("furniture rest crowd accepted");
+    } catch (IllegalArgumentException expected) {
+    }
+    try {
+      EncounterDefinition.from(rest.toBuilder().setTimeoutSeconds(301).build());
+      throw new AssertionError("furniture rest timeout exceeded 300 seconds");
+    } catch (IllegalArgumentException expected) {
+    }
     var house =
         routine.toBuilder()
             .setScenario(CivilianEncounterCase.Scenario.HOUSE_ROUTINE)

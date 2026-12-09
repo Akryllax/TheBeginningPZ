@@ -5,6 +5,61 @@ local config, received, last = nil, 0, 0
 local function integer(v, lo, hi)
     return type(v) == "number" and v == math.floor(v) and v >= lo and v <= hi
 end
+local function restObservation(actor)
+    local row = {
+        client_rest_observation_valid = false,
+        client_is_sitting_on_furniture = false,
+        client_sit_on_furniture_started = false,
+        client_sit_object_present = false,
+        client_sit_object_x = -1,
+        client_sit_object_y = -1,
+        client_sit_object_z = -1,
+        client_sit_object_index = -1,
+        client_sit_object_sprite = "",
+    }
+    if not actor then
+        return row
+    end
+    local ok, sitting, started, objectPresent, x, y, z, index, sprite = pcall(function()
+        local object = actor:getSitOnFurnitureObject()
+        local square = object and object:getSquare() or nil
+        local objectSprite = object and object:getSprite() or nil
+        return actor:isSittingOnFurniture(),
+            actor:getVariableBoolean("SitOnFurnitureStarted"),
+            object ~= nil,
+            square and square:getX() or -1,
+            square and square:getY() or -1,
+            square and square:getZ() or -1,
+            object and object:getObjectIndex() or -1,
+            objectSprite and objectSprite:getName() or ""
+    end)
+    if
+        not ok
+        or type(sitting) ~= "boolean"
+        or type(started) ~= "boolean"
+        or type(objectPresent) ~= "boolean"
+        or type(x) ~= "number"
+        or type(y) ~= "number"
+        or type(z) ~= "number"
+        or type(index) ~= "number"
+        or type(sprite) ~= "string"
+    then
+        return row
+    end
+    if objectPresent and (index < 0 or sprite == "") then
+        return row
+    end
+    row.client_rest_observation_valid = true
+    row.client_is_sitting_on_furniture = sitting
+    row.client_sit_on_furniture_started = started
+    row.client_sit_object_present = objectPresent
+    row.client_sit_object_x = x
+    row.client_sit_object_y = y
+    row.client_sit_object_z = z
+    row.client_sit_object_index = index
+    row.client_sit_object_sprite = sprite
+    return row
+end
 K.Dispatch.on(
     K.instance().dispatch,
     "OnServerCommand",
@@ -25,6 +80,7 @@ K.Dispatch.on(
             (
                 args.count ~= 1
                 and args.count ~= 4
+                and not (args.count == 32 and args.street == true and args.actor_only == true)
                 and not (args.count == 2 and args.actor_only == true)
             )
             or type(args.pairs) ~= "table"
@@ -46,7 +102,7 @@ K.Dispatch.on(
         for _, row in ipairs(args.pairs) do
             if
                 type(row) ~= "table"
-                or not integer(row.actor, 4096, 4099)
+                or not integer(row.actor, 4096, args.street == true and 4127 or 4099)
                 or not (integer(row.hunter, 0, 32767) or (args.actor_only == true and row.hunter == -1 and row.active == false))
                 or not integer(row.generation, 1, 9007199254740991)
                 or type(row.active) ~= "boolean"
@@ -60,6 +116,20 @@ K.Dispatch.on(
                 and (not integer(row.exit_x, 0, 100000) or not integer(row.exit_y, 0, 100000))
             then
                 return
+            end
+            if row.furniture_rest_target ~= nil then
+                if
+                    type(row.furniture_rest_target) ~= "string"
+                    or #row.furniture_rest_target > 160
+                    or not integer(row.furniture_rest_target_x, 0, 100000)
+                    or not integer(row.furniture_rest_target_y, 0, 100000)
+                    or not integer(row.furniture_rest_target_z, 0, 16)
+                    or not integer(row.furniture_rest_target_index, 0, 1024)
+                    or type(row.furniture_rest_target_sprite) ~= "string"
+                    or #row.furniture_rest_target_sprite > 256
+                then
+                    return
+                end
             end
             ids[row.actor] = true
             if row.hunter >= 0 then
@@ -181,7 +251,7 @@ K.Dispatch.on(K.instance().dispatch, "OnTick", "AKRDevTools.encounterWatch", fun
         local rv = V.body(found[r.reanimated], player, r.reanimated, false, true)
         local av = V.body(actor, player, r.actor, false, true)
         local hv = V.body(hunter, player, r.hunter, false, true)
-        rows[#rows + 1] = {
+        local row = {
             exit_clear = exitClear,
             actor = r.actor,
             generation = r.generation,
@@ -217,11 +287,19 @@ K.Dispatch.on(K.instance().dispatch, "OnTick", "AKRDevTools.encounterWatch", fun
             actor_run_speed = actor and actor:getVariableFloat("RunSpeed", 0) or 0,
             hunter_state = hunter and hunter:getCurrentStateName() or "absent",
         }
+        if r.furniture_rest_target ~= nil then
+            local rest = restObservation(actor)
+            for key, value in pairs(rest) do
+                row[key] = value
+            end
+        end
+        rows[#rows + 1] = row
     end
-    sendClientCommand(
-        player,
-        "AKRDevTools",
-        "encounterView",
-        { epoch = config.epoch, event = config.event, stage = config.stage, pairs = rows }
-    )
+    sendClientCommand(player, "AKRDevTools", "encounterView", {
+        epoch = config.epoch,
+        event = config.event,
+        stage = config.stage,
+        sample_ms = now,
+        pairs = rows,
+    })
 end)

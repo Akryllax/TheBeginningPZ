@@ -443,6 +443,7 @@ def main():
             "vehicle-probe-control",
             "vehicle-probe-route",
             "runtime-test",
+            "navigation",
             "runtime",
             "pedestrian-test-create",
             "pedestrian-test-start",
@@ -542,6 +543,13 @@ def main():
         pedestrian_ops.dispatch(sys.modules[__name__], args.command, args.args)
     elif args.command == "runtime":
         run([PYTHON, ROOT / "scripts/runtime_control.py", *args.args])
+    elif args.command == "navigation":
+        if args.args == ["bake"]:
+            run([PYTHON, ROOT / "scripts/pedestrian_map.py"])
+        elif args.args == ["status"]:
+            print((ROOT / "artifacts/pedestrian-map/data/summary.json").read_text())
+        else:
+            raise RuntimeError("Use navigation bake|status")
     elif args.command == "runtime-test":
         import runtime_tests
 

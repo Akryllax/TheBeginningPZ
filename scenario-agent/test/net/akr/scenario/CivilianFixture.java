@@ -628,6 +628,10 @@ final class CivilianFixture {
           }
         };
     var scan = new CivilianPerception(source);
+    var exhausted = scan.sample(new Tile(0, 0, 0), 64, 0, 0);
+    check(
+        exhausted.cursor() == 0 && !exhausted.known(),
+        "exhausted deadline performs no native reads");
     CivilianPerception.Observation last = null;
     for (int i = 0; i < 12; i++) last = scan.sample(new Tile(0, 0, 0), 64, i * 50_000_000L);
     check(

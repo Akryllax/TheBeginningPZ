@@ -6,6 +6,7 @@ import hashlib
 import json
 import shutil
 import scenario_ops as scenario
+import client_launch
 
 MODS = ("AKRCore", "AKRDevTools")
 
@@ -144,28 +145,35 @@ def _user_log_lines(target):
     return lines
 
 
-def _wait_user_log(target, seen, marker, deadline):
+def _matching_user_log(target, seen, marker):
+    for name, line in _user_log_lines(target) - seen:
+        if marker in line:
+            return line
+    return None
+
+
+def _wait_user_log(target, seen, marker, deadline, launched=None):
     import time
 
     while time.time() < deadline:
-        for name, line in _user_log_lines(target) - seen:
-            if marker in line:
-                return line
+        if launched is not None:
+            launched.assert_running()
+        line = _matching_user_log(target, seen, marker)
+        if line:
+            if launched is not None:
+                launched.assert_running()
+            return line
         time.sleep(2)
     return None
 
 
 def join(m):
-    """Relaunch the local Steam client into the disposable world with no manual steps.
+    """Launch the pinned client once, then join the disposable world.
 
     Requires the developer-only AKRDevConnect mod in the local client (it connects with the
-    account already saved in the stock server list) and a saved account for this server.
-    The stock "Click to Start" screen only accepts real input, so one synthetic click is sent
-    to the game window with xdotool (XWayland).
+    account already saved in the stock server list) and a saved account for this server. The
+    operator clicks "Click to Start" manually; this command never sends desktop input.
     """
-    import os
-    import signal
-    import subprocess
     import time
 
     receipt, target = scenario.test_receipt(m)
@@ -184,72 +192,66 @@ def join(m):
         ),
         "",
     )
-    running = subprocess.run(
-        ["pgrep", "-f", "^./ProjectZomboid64"], capture_output=True, text=True
-    ).stdout.split()
-    for pid in running:
-        os.kill(int(pid), signal.SIGTERM)
-    for _ in range(30):
-        if not subprocess.run(["pgrep", "-f", "^./ProjectZomboid64"], capture_output=True).stdout:
-            break
-        time.sleep(1)
-    else:
-        raise RuntimeError("Client did not exit after SIGTERM")
     seen = _user_log_lines(target)
     # Exact archived client; Steam Play can silently upgrade before joining.
     args = [str(m.ROOT / "scripts/launch-pinned-client"), "+connect", "192.168.1.132:16301"]
     if password:
         args += ["+password", password]
-    subprocess.Popen(
-        args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+    cache_directory = m.ROOT / "artifacts/candidate-client/Zomboid"
+    launched = client_launch.launch_client(
+        args,
+        project_root=m.ROOT,
+        cache_directory=cache_directory,
+        world=receipt["world"],
+        artifact_directory=target,
     )
-    print("Client launch requested; waiting for the server to report loading complete")
-    if not _wait_user_log(target, seen, "loading time was", time.time() + 600):
-        raise RuntimeError("Client did not finish loading within 10 minutes")
-    env = dict(os.environ, DISPLAY=os.environ.get("DISPLAY", ":0"))
-    deadline = time.time() + 90
-    while time.time() < deadline:
-        window = subprocess.run(
-            ["xdotool", "search", "--class", "Project Zomboid"],
-            capture_output=True,
-            text=True,
-            env=env,
-        ).stdout.split()
-        if window:
-            subprocess.run(
-                [
-                    "xdotool",
-                    "mousemove",
-                    "--window",
-                    window[0],
-                    "960",
-                    "540",
-                    "mousedown",
-                    "1",
-                    "sleep",
-                    "0.15",
-                    "mouseup",
-                    "1",
-                ],
-                env=env,
-                check=False,
+    print(
+        "Pinned client launch requested; logs and process identity are recorded under "
+        f"{launched.manifest['launch_directory']}. Waiting for the server to report loading complete."
+    )
+    try:
+        if not _wait_user_log(
+            target, seen, "loading time was", time.time() + 600, launched=launched
+        ):
+            raise RuntimeError("Client did not finish loading within 10 minutes")
+
+        connected = _matching_user_log(target, seen, "fully connected")
+        if not connected:
+            print(
+                "No desktop input was sent. Click “Click to Start” in the pinned Project "
+                "Zomboid window launched for this run; I will keep waiting for the server "
+                "connection."
             )
-        line = _wait_user_log(target, seen, "fully connected", time.time() + 6)
-        if line:
-            # 42.21 separates self-only commands from targeted operator commands.
-            # Protect the spectator immediately, before any encounter is submitted.
-            for command, confirmation in (
-                ("setaccesslevel akr admin", "User akr is now admin"),
-                ("godmodeplayer akr -true", "User akr is now invincible."),
-                ("invisibleplayer akr -true", "User akr is now invisible."),
-            ):
-                result = scenario.test_rcon(m, command)
-                if confirmation not in result:
-                    raise RuntimeError("Spectator protection not confirmed: " + command.split()[0])
-            print(line)
-            print("Spectator admin/god/invisible/ghost enabled and replicated before testing")
-            return
-    raise RuntimeError("Client loaded but did not pass Click to Start")
+        deadline = time.time() + 90
+        line = connected
+        while not line and time.time() < deadline:
+            launched.assert_running()
+            line = _matching_user_log(target, seen, "fully connected")
+            if not line:
+                time.sleep(1)
+        launched.assert_running()
+        if not line:
+            raise RuntimeError("Client did not connect within 90 seconds after loading")
+
+        # 42.21 separates self-only commands from targeted operator commands.
+        # Protect the spectator immediately, before any encounter is submitted.
+        for command, confirmation in (
+            ("setaccesslevel akr admin", "User akr is now admin"),
+            ("godmodeplayer akr -true", "User akr is now invincible."),
+            ("invisibleplayer akr -true", "User akr is now invisible."),
+        ):
+            result = scenario.test_rcon(m, command)
+            if confirmation not in result:
+                raise RuntimeError("Spectator protection not confirmed: " + command.split()[0])
+        launched.record_status("connected-and-protected")
+        print(line)
+        print("Spectator admin/god/invisible/ghost enabled and replicated before testing")
+    except Exception:
+        if launched.process.poll() is None:
+            launched.record_status("join-failed-client-still-running")
+        raise
+    finally:
+        launched.release_lock()
 
 
 def dispatch(m, command, args):

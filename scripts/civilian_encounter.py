@@ -15,7 +15,53 @@ import watched_policy
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED"}
 
 
-def planned_cases(selection="batch", actors=1):
+def planned_cases(selection="batch", actors=None):
+    if selection == "street":
+        actors = 32 if actors is None else actors
+        if actors not in (4, 32):
+            raise ValueError("Street routines require 4 or 32 civilians")
+        return [
+            {
+                "scenario": "STREET_ROUTINE",
+                "actors": actors,
+                "seed": 1,
+                "timeout_seconds": 600,
+                "hold_seconds": 8,
+            }
+        ]
+    if actors is None:
+        actors = 1
+    if selection == "rest":
+        if actors != 1:
+            raise ValueError("Furniture rest requires exactly one civilian")
+        return [
+            {
+                "scenario": "FURNITURE_REST",
+                "actors": 1,
+                "seed": 1,
+                "timeout_seconds": 300,
+                "hold_seconds": 8,
+            }
+        ]
+    if selection == "stabilization":
+        if actors != 1:
+            raise ValueError("Stabilization defines its own counts")
+        choices = [
+            ("FURNITURE_REST", 1, 300),
+            ("HOUSE_BLOCKED", 1, 300),
+            ("HOUSE_ROUTINE", 4, 300),
+            ("STREET_ROUTINE", 4, 180),
+        ]
+        return [
+            {
+                "scenario": name,
+                "actors": count,
+                "seed": i + 1,
+                "timeout_seconds": timeout,
+                "hold_seconds": 8,
+            }
+            for i, (name, count, timeout) in enumerate(choices)
+        ]
     if selection == "house-batch":
         if actors != 1:
             raise ValueError("House batch defines its own counts")
@@ -63,7 +109,8 @@ def planned_cases(selection="batch", actors=1):
         choices = [(names[selection], actors)]
     else:
         raise ValueError(
-            "Expected regression, batch, routine, gait, compare, open, injury, defense or lifecycle"
+            "Expected regression, batch, stabilization, rest, street, routine, house-batch, "
+            "house, house-blocked, gait, compare, open, injury, defense or lifecycle"
         )
     return [
         {
@@ -176,9 +223,57 @@ def announce(m, message):
     scenario.test_rcon(m, 'servermsg "' + message.replace('"', "'").replace("\n", " ") + '"')
 
 
-def run(m, selection="batch", actors=1):
-    cases = planned_cases(selection, actors)
+def require_street_profile(actors, watched_combat):
+    if actors == 32 and not watched_combat.get("street"):
+        raise ValueError("32-Actor street runs require the dedicated street-create profile")
+
+
+def street_definition(actors=32, duration=600, seed=1):
+    if not 60 <= duration <= 1200 or seed < 0:
+        raise ValueError("street duration 60..1200 seconds; nonnegative seed")
+    definition = planned_cases("street", actors)[0]
+    definition.update(timeout_seconds=duration, seed=seed)
+    return definition
+
+
+def parse_street_arguments(args):
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="dayone civilian-combat run street")
+    parser.add_argument("--actors", type=int, choices=(4, 32), default=32)
+    parser.add_argument("--duration", type=int, default=600)
+    parser.add_argument("--seed", type=int, default=1)
+    return parser.parse_args(args)
+
+
+def hunter_count(definition):
+    return (
+        0
+        if definition["scenario"]
+        in {
+            "STRIDE_COMPARE",
+            "ROUTINE",
+            "HOUSE_ROUTINE",
+            "HOUSE_BLOCKED",
+            "FURNITURE_REST",
+            "STREET_ROUTINE",
+        }
+        else definition["actors"]
+    )
+
+
+def has_street_case(cases):
+    return any(case["scenario"] == "STREET_ROUTINE" for case in cases)
+
+
+def run(m, selection="batch", actors=None, duration=600, seed=1):
+    if selection == "street":
+        cases = [street_definition(32 if actors is None else actors, duration, seed)]
+    else:
+        cases = planned_cases(selection, actors)
     receipt, target = context(m)
+    if selection == "street":
+        require_street_profile(cases[0]["actors"], receipt["watched_combat"])
     if (selection == "lifecycle") != bool(receipt["watched_combat"].get("lifecycle")):
         raise RuntimeError("Lifecycle requires its separate lifecycle-create session")
     lock_path = target / "encounter-run.lock"
@@ -219,7 +314,11 @@ def run(m, selection="batch", actors=1):
             "viewing_spots": receipt["watched_combat"].get("viewing_spots", 1),
             "cases": [],
             "scope": "ordinary-client "
-            + ("fatal lifecycle" if selection == "lifecycle" else "encounter regression")
+            + {
+                "lifecycle": "fatal lifecycle",
+                "stabilization": "civilian stabilization",
+                "street": "street resident routine",
+            }.get(selection, "encounter regression")
             + "; human acceptance and two-client qualification separate",
             "failure_policy": "continue only after verified cleanup and stable runtime",
             "client_log_boundary": boundary,
@@ -243,14 +342,10 @@ def run(m, selection="batch", actors=1):
                 f"BATCH START: {len(cases)} cases, {sum(c['actors'] for c in cases)} civilian assignments. Automatic placement; feedback after the batch.",
             )
             for index, definition in enumerate(cases, 1):
+                street_case = definition["scenario"] == "STREET_ROUTINE"
                 _, _, fresh = handshake(m, target)
                 watched_policy.verify_runtime(hello, fresh)
-                hunters = (
-                    0
-                    if definition["scenario"]
-                    in {"STRIDE_COMPARE", "ROUTINE", "HOUSE_ROUTINE", "HOUSE_BLOCKED"}
-                    else definition["actors"]
-                )
+                hunters = hunter_count(definition)
                 announce(
                     m,
                     f"CASE {index}/{len(cases)}: {definition['scenario']}; {definition['actors']} civilians, {hunters} fast shamblers.",
@@ -263,9 +358,21 @@ def run(m, selection="batch", actors=1):
                 case_boundary = log_boundary(console)
                 report["cases"].append(entry)
                 save()
-                deadline = time.monotonic() + 450
+                deadline = time.monotonic() + max(450, definition.get("timeout_seconds", 120) + 240)
+                next_stats = 0.0
                 with (folder / f"case-{index}-samples.jsonl").open("w") as samples:
                     while True:
+                        if street_case and time.monotonic() >= next_stats:
+                            import street_metrics
+
+                            with (folder / "resource-samples.jsonl").open("a") as resource_samples:
+                                resource_samples.write(
+                                    json.dumps(
+                                        street_metrics.sample(m.PODMAN, receipt["container"])
+                                    )
+                                    + "\n"
+                                )
+                            next_stats = time.monotonic() + 10
                         state = request(pb, socket, hello, "STATUS", event)
                         entry["result"] = as_dict(state)
                         samples.write(
@@ -362,11 +469,34 @@ def run(m, selection="batch", actors=1):
                 pass
             raise
         finally:
+            # Critical exits must retain the same case-scoped evidence as normal completion.
+            if report.get("cases") and "client_log_available" not in report["cases"][-1]:
+                last_case = report["cases"][-1]
+                scoped = log_slice(console, case_boundary)
+                last_case["client_log_available"] = scoped is not None
+                if scoped is not None:
+                    case_log = folder / f"case-{len(report['cases'])}-client-console.txt"
+                    scenario.write_private(case_log, scoped.decode(errors="replace"))
+                    last_case["client_error_lines"] = sum(
+                        "ERROR" in line or "Exception" in line
+                        for line in scoped.decode(errors="replace").splitlines()
+                    )
             excerpt = log_slice(console, boundary)
             report["client_log_available"] = excerpt is not None
             if excerpt is not None:
                 (folder / "client-console.txt").write_bytes(excerpt)
                 (folder / "client-console.txt").chmod(0o600)
+                if has_street_case(cases):
+                    import street_metrics
+
+                    atomic_json(
+                        folder / "render-windows.json",
+                        street_metrics.render_windows(excerpt.decode(errors="replace")),
+                    )
+                    atomic_json(
+                        folder / "client-diagnostics.json",
+                        street_metrics.client_diagnostics(excerpt.decode(errors="replace")),
+                    )
                 report["client_error_lines"] = sum(
                     "ERROR" in line or "Exception" in line
                     for line in excerpt.decode(errors="replace").splitlines()
@@ -387,7 +517,7 @@ def run(m, selection="batch", actors=1):
 
 def dispatch(m, args):
     action = args[0] if args else "status"
-    if action in {"encounter-create", "lifecycle-create"}:
+    if action in {"street-create", "encounter-create", "lifecycle-create"}:
         if len(args) != 1:
             raise ValueError("encounter-create takes no arguments")
         import civilian_combat
@@ -405,6 +535,9 @@ def dispatch(m, args):
             text.replace("socket=/run/akr/no-planner.sock", "socket=/run/akr/npc.sock")
             + "\nencounter.enabled=true\nencounter.directory=/run/akr\n",
         )
+        if action == "street-create":
+            scenario.write_private(props, props.read_text() + "encounter.street.enabled=true\n")
+            receipt["watched_combat"].update(actors=32, targets=0, street=True)
         if action == "lifecycle-create":
             import re
 
@@ -455,9 +588,19 @@ def dispatch(m, args):
         return
     receipt, target = context(m)
     if action == "run":
+        if len(args) > 1 and args[1] == "street":
+            options = parse_street_arguments(args[2:])
+            require_street_profile(options.actors, receipt["watched_combat"])
+            return run(
+                m,
+                "street",
+                actors=options.actors,
+                duration=options.duration,
+                seed=options.seed,
+            )
         if len(args) > 3:
             raise ValueError(
-                "run [regression|batch|routine|house-batch|house|house-blocked|gait|compare|open|injury|defense|lifecycle] [1|2|4]"
+                "run [regression|batch|stabilization|rest|street|routine|house-batch|house|house-blocked|gait|compare|open|injury|defense|lifecycle] [1|2|4]"
             )
         return run(m, args[1] if len(args) > 1 else "batch", int(args[2]) if len(args) > 2 else 1)
     current = target / "current-encounter-batch.json"
@@ -490,10 +633,10 @@ def dispatch(m, args):
         while time.monotonic() < deadline:
             try:
                 _, _, hello = handshake(m, target)
-                if hello.phase == "READY":
-                    return pedestrian_ops.join(m)
             except (OSError, RuntimeError):
-                pass
+                hello = None
+            if hello is not None and hello.phase == "READY":
+                return pedestrian_ops.join(m)
             time.sleep(2)
         raise RuntimeError("Encounter runtime did not become ready")
     if not current.exists():

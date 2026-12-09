@@ -13,9 +13,17 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import civilian_headless as headless  # noqa: E402 - project-local scripts path added above
 
 
-@pytest.mark.parametrize("house", [False, True])
+@pytest.mark.parametrize(
+    "house,navigation_check,rest,planner",
+    [
+        (False, False, False, False),
+        (True, False, False, True),
+        (False, True, False, False),
+        (False, False, True, True),
+    ],
+)
 def test_prepare_keeps_existing_world_receipt_and_pins_isolated_config(
-    tmp_path, monkeypatch, house
+    tmp_path, monkeypatch, house, navigation_check, rest, planner
 ):
     root = tmp_path
     source = root / "data/Zomboid/Server"
@@ -72,13 +80,24 @@ def test_prepare_keeps_existing_world_receipt_and_pins_isolated_config(
     m = SimpleNamespace(
         ROOT=root, WORLD="normal", PODMAN="podman", run=lambda *a, **k: SimpleNamespace(stdout="")
     )
-    data, target = headless.prepare(m, planner=house, house=house)
+    data, target = headless.prepare(
+        m,
+        planner=planner,
+        house=house,
+        navigation_check=navigation_check,
+        rest=rest,
+    )
     assert old.read_text() == "existing-test-session"
     assert (source / "normal.ini").read_text().startswith("DefaultPort=16271")
     ini = (target / "Zomboid/Server" / (data["world"] + ".ini")).read_text()
     assert "PauseEmpty=false" in ini and "DefaultPort=16311" in ini and "Open=false" in ini
     assert data["container"] == "akr-civilian-headless-pz42-21" and data["clients"] == 0
     assert f"headless.house={str(house).lower()}" in (target / "scenario.properties").read_text()
+    assert (
+        f"headless.navigation_check={str(navigation_check).lower()}"
+        in (target / "scenario.properties").read_text()
+    )
+    assert f"headless.rest={str(rest).lower()}" in (target / "scenario.properties").read_text()
     assert "headless.enabled=true" in (target / "scenario.properties").read_text()
     assert json.loads((target / "ProjectZomboid64.json").read_text())["vmArgs"] == [
         "-Xms512m",
@@ -128,3 +147,92 @@ def test_travel_dispatch_uses_separate_native_planner_fixture(monkeypatch):
     monkeypatch.setattr(headless, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
     headless.dispatch(None, ["travel"])
     assert calls == [((None,), {"planner": True, "travel_only": True})]
+
+
+def test_courtesy_pair_is_separate_from_population_qualification(monkeypatch):
+    calls = []
+    monkeypatch.setattr(headless, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+    headless.dispatch(None, ["courtesy"])
+    assert calls == [((None,), {"planner": True, "street_count": 2})]
+    for args in (["courtesy", "32"], ["street", "2"]):
+        with pytest.raises(RuntimeError):
+            headless.dispatch(None, args)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "action,expected",
+    [
+        ("navigation-check", {"navigation_check": True}),
+        ("rest", {"planner": True, "rest": True}),
+    ],
+)
+def test_native_fixture_dispatch_is_opt_in_and_separate(monkeypatch, action, expected):
+    calls = []
+    monkeypatch.setattr(headless, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+    headless.dispatch(None, [action])
+    assert calls == [((None,), expected)]
+
+
+def test_rest_fixture_requires_planner_worker(tmp_path, monkeypatch):
+    monkeypatch.setattr(headless, "running", lambda m: "")
+    with pytest.raises(RuntimeError, match="rest_requires_planner"):
+        headless.prepare(SimpleNamespace(ROOT=tmp_path), rest=True)
+
+
+def test_navigation_report_does_not_promote_unavailable_door_to_pass():
+    report = {
+        "status": "passed",
+        "navigation_cases": [
+            {"name": "opposing_doorway", "status": "unavailable", "reason": "no_door"},
+            {"name": "static_obstacle", "status": "unavailable", "reason": "no_pole"},
+        ],
+    }
+    with pytest.raises(RuntimeError, match="qualification unavailable: no_door"):
+        headless.validate_result(report, navigation_check=True)
+
+
+def test_navigation_report_rejects_static_fixture_unavailability():
+    report = {
+        "status": "passed",
+        "navigation_cases": [
+            {"name": "opposing_doorway", "status": "passed"},
+            {"name": "static_obstacle", "status": "unavailable", "reason": "no_pole"},
+        ],
+    }
+    with pytest.raises(RuntimeError, match="passed static_obstacle"):
+        headless.validate_result(report, navigation_check=True)
+    report["navigation_cases"][1]["status"] = "passed"
+    headless.validate_result(report, navigation_check=True)
+
+
+@pytest.mark.parametrize("occupied,parked", [(1, 4), (0, 3)])
+def test_partial_cleanup_rejects_incomplete_body_reconciliation(occupied, parked):
+    with pytest.raises(RuntimeError, match="reconcile"):
+        headless.validate_result(
+            {
+                "status": "passed",
+                "occupied": occupied,
+                "parked": parked,
+                "constructed": 4,
+                "cases": [{"name": "partial_setup_cleanup", "status": "passed"}],
+            },
+            cleanup_check=True,
+        )
+
+
+def test_partial_cleanup_requires_expected_failure_receipt():
+    with pytest.raises(RuntimeError, match="reconcile"):
+        headless.validate_result(
+            {"status": "passed", "occupied": 0, "parked": 4, "constructed": 4}, cleanup_check=True
+        )
+    headless.validate_result(
+        {
+            "status": "passed",
+            "occupied": 0,
+            "parked": 4,
+            "constructed": 4,
+            "cases": [{"name": "partial_setup_cleanup", "status": "passed"}],
+        },
+        cleanup_check=True,
+    )

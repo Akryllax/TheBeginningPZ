@@ -248,6 +248,7 @@ public final class ScenarioFixture {
                           .setRequestId(request.getRequestId())
                           .setPlans(
                               plans.toBuilder()
+                                  .setComplete(true)
                                   .setObservationRevision(request.getObservations().getRevision()))
                           .build());
                 } catch (Exception e) {

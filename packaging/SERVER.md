@@ -91,3 +91,12 @@ build and packaging check.
 
 The original repository is `git@github.com:Akryllax/TheBeginningPZ.git`. The bundle records
 its revision and dirty state. Keep matching client/server manifests together for rollback.
+
+### Private pedestrian navigation data
+
+The distribution excludes derived original-game navigation chunks. On the server,
+run `./dayone navigation bake` against the matching installed game files, then
+`python3 scripts/build_npc_service.py --bundle` to attach those private artifacts
+to the local worker runtime. Do not redistribute that resulting map directory.
+Use `./dayone navigation status` to inspect coverage and identity. Native validation
+is still required; this cache is not a copy of saved/player-built geometry.

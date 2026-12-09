@@ -37,7 +37,7 @@ K.Dispatch.on(
             type(selected) ~= "number"
             or selected ~= math.floor(selected)
             or (selected ~= -2 and selected < 4096)
-            or selected > 4099
+            or selected > 4127
         then
             selected = 4096
         end
@@ -70,7 +70,7 @@ K.Dispatch.on(K.instance().dispatch, "OnTick", "AKRDevTools.npcDebugSnapshot", f
                 sub.detail = now
             end
             local ok, rows = pcall(AKRRuntime.npcDebug, detail and sub.selected or -1)
-            if ok and type(rows) == "table" and #rows <= 4 then
+            if ok and type(rows) == "table" and #rows <= 32 then
                 sequence = sequence + 1
                 sendServerCommand(sub.player, "AKRDevTools", "npcDebugSnapshot", {
                     version = 1,

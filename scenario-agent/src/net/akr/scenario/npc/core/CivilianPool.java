@@ -3,6 +3,7 @@ package net.akr.scenario.npc.core;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 
 /** Game-independent physical ownership controller. All calls belong to one simulation thread. */
 public final class CivilianPool<B> {
@@ -131,6 +132,7 @@ public final class CivilianPool<B> {
   private final ArrayDeque<Dead> dead = new ArrayDeque<>();
   private long lastTick = Long.MIN_VALUE;
   private long lastNowNanos;
+  private int retirementCursor;
 
   public CivilianPool(String epoch, Port<B> port) {
     this(epoch, port, 32);
@@ -172,11 +174,23 @@ public final class CivilianPool<B> {
 
   /** Monotonic tick identity prevents repeated calls from exceeding the spawn budget. */
   public void tick(long tick, long nowNanos) {
+    tick(tick, nowNanos, ignored -> true, false);
+  }
+
+  /** Advance native retirement only when the caller's shared cleanup budget permits it. */
+  public void tick(long tick, long nowNanos, IntPredicate retirementPermit) {
+    tick(tick, nowNanos, retirementPermit, true);
+  }
+
+  private void tick(long tick, long nowNanos, IntPredicate retirementPermit, boolean rotate) {
     if (tick <= lastTick) return;
     lastTick = tick;
     lastNowNanos = nowNanos;
     boolean spawned = false;
-    for (Slot s : slots) {
+    int start = rotate ? retirementCursor : 0;
+    if (rotate) retirementCursor = (retirementCursor + 1) % slots.size();
+    for (int index = 0; index < slots.size(); index++) {
+      Slot s = slots.get((start + index) % slots.size());
       if (s.state == State.RESERVED && !spawned) {
         spawned = true;
         s.state = State.MATERIALIZING;
@@ -211,7 +225,7 @@ public final class CivilianPool<B> {
                   + detail.substring(0, Math.min(256, detail.length())));
         }
       }
-      if (s.state == State.RETIRING) advanceRetirement(s, nowNanos);
+      if (s.state == State.RETIRING && retirementPermit.test(s.id)) advanceRetirement(s, nowNanos);
       if (s.state == State.ACTIVE && portDead(s)) {
         s.state = State.DYING;
         s.diedAt = nowNanos;
@@ -375,6 +389,11 @@ public final class CivilianPool<B> {
 
   public Retired pollRetired() {
     return retired.poll();
+  }
+
+  /** Inspect the next exact receipt without consuming it when persistence is backpressured. */
+  public Retired peekRetired() {
+    return retired.peek();
   }
 
   public List<View> views() {

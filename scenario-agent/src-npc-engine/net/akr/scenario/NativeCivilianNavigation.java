@@ -55,7 +55,7 @@ public final class NativeCivilianNavigation implements CivilianPathRequests.Driv
       Runnable failed) {
     GameHooks.ownThread();
     boolean nativeBackend = PathfindNative.useNativeCode;
-    if (backends.size() >= 4 && !backends.containsKey(body))
+    if (backends.size() >= ResidentLimits.capacity && !backends.containsKey(body))
       throw new IllegalStateException("native_path_budget");
     Flight flight = new Flight(nativeBackend);
     backends.put(body, flight);

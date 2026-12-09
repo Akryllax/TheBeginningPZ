@@ -105,6 +105,7 @@ public final class ScenarioAgent {
       registryHash = p.getProperty("registry_hash", "");
       startTransport();
     }
+    ResidentLimits.configure(world, p);
     NativeRoutinePaths.settings = net.akr.scenario.npc.core.CivilianNavigationSettings.read(p);
     System.out.println("[AKRScenario] NPC prefetch " + NativeRoutinePaths.settings);
     ProbeControl.Config probeConfig = ProbeControl.Config.read(p, world, server);
@@ -179,11 +180,22 @@ public final class ScenarioAgent {
   }
 
   /** Advance bounded server work from the native RCON update hook. */
+  static final ProbeTiming tickWork = new ProbeTiming(), residentSteadyWork = new ProbeTiming();
+
+  private static long residentsStarted;
+
   public static void tick() {
     if (!enabled || !server) return;
+    long tickStarted = System.nanoTime();
     bootstrap();
+    boolean residentActive = ResidentPlannerBridge.active();
+    if (residentActive && residentsStarted == 0) residentsStarted = tickStarted;
     try {
       GameHooks.ownThread();
+      ResidentPlannerBridge.beginTick();
+      // Consume replies and dispatch observations before background scans use the shared budget.
+      boolean bridged = ResidentPlannerBridge.active();
+      if (bridged) ResidentPlannerBridge.tick(transport, System.nanoTime(), () -> ++request);
       if (runtime != null) runtime.tick();
       if (headless != null) headless.tick();
       if (watched != null) watched.tick();
@@ -192,7 +204,7 @@ public final class ScenarioAgent {
       if (chase != null) chase.tick();
       if (vehicleProbe != null) vehicleProbe.tick();
       if (ResidentPlannerBridge.active()) {
-        ResidentPlannerBridge.tick(transport, System.nanoTime(), () -> ++request);
+        if (!bridged) ResidentPlannerBridge.tick(transport, System.nanoTime(), () -> ++request);
         return;
       }
       KahluaTable root = GlobalModData.instance.get("AKRScenario");
@@ -253,6 +265,12 @@ public final class ScenarioAgent {
       copy = null;
       copySource = null;
       status = "bridge_snapshot_rejected";
+    } finally {
+      long elapsed = System.nanoTime() - tickStarted;
+      tickWork.add(elapsed);
+      if (residentActive && tickStarted - residentsStarted >= 30_000_000_000L)
+        residentSteadyWork.add(elapsed);
+      if (!residentActive) residentsStarted = 0;
     }
   }
 }

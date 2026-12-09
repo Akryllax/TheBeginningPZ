@@ -56,6 +56,18 @@ def copy_file(root, relative, destination):
     shutil.copy2(source, destination)
 
 
+def distributable_runtime(manifest):
+    """Remove private original-map derivatives from a transferable companion runtime."""
+    return {
+        **manifest,
+        "files": {
+            name: digest
+            for name, digest in manifest["files"].items()
+            if not name.startswith("opt/akr/pedestrian-map/")
+        },
+    }
+
+
 def source_names(root):
     """Only tracked authored paths enter the source/deployment handoff."""
     raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode()
@@ -159,7 +171,9 @@ def assemble(root, target):
             target / "server/artifacts/scenario-agent" / name,
         )
     runtime = root / "artifacts/npc-service-runtime"
-    runtime_manifest = json.loads((runtime / "opt/akr/runtime-manifest.json").read_text())
+    runtime_manifest = distributable_runtime(
+        json.loads((runtime / "opt/akr/runtime-manifest.json").read_text())
+    )
     for name, expected in runtime_manifest["files"].items():
         relative = Path(name)
         if (
@@ -169,10 +183,8 @@ def assemble(root, target):
         ):
             raise ValueError(f"Invalid worker runtime member: {name}")
         copy_file(runtime, relative, target / "server/artifacts/npc-service-runtime" / relative)
-    copy_file(
-        runtime,
-        Path("opt/akr/runtime-manifest.json"),
-        target / "server/artifacts/npc-service-runtime/opt/akr/runtime-manifest.json",
+    (target / "server/artifacts/npc-service-runtime/opt/akr/runtime-manifest.json").write_text(
+        json.dumps(runtime_manifest, indent=2) + "\n"
     )
     # The agent embeds protobuf-javalite; preserve the dependency's license from the worker source.
     copy_file(

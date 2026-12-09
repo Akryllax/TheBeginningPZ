@@ -174,7 +174,7 @@ final class NativeHouseScene {
   /**
    * Find a loaded, unobstructed spectator row in the Actor's room, never a coordinate-only hint.
    */
-  Tile viewing(IsoPlayer focus, int seats) {
+  static Tile viewing(IsoPlayer focus, int seats) {
     var at = focus.getSquare();
     if (at == null) throw new IllegalStateException("house_view_actor_unloaded");
     for (int radius = 2; radius <= 5; radius++) {
@@ -199,6 +199,17 @@ final class NativeHouseScene {
         }
     }
     throw new IllegalStateException("house_clear_viewing_spot_missing");
+  }
+
+  static boolean clearView(IsoPlayer viewer, IsoPlayer focus) {
+    var from = viewer == null ? null : viewer.getSquare();
+    var to = focus == null ? null : focus.getSquare();
+    return from != null
+        && to != null
+        && from.getRoom() == to.getRoom()
+        && LosUtil.lineClear(
+                IsoWorld.instance.currentCell, from.x, from.y, from.z, to.x, to.y, to.z, false)
+            == LosUtil.TestResults.Clear;
   }
 
   static IsoGridSquare square(Tile tile) {

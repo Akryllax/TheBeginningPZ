@@ -27,6 +27,9 @@ final class NativeActorLocomotion {
   static void tick(IsoPlayer body, NativeCivilianActors.Gait gait) {
     GameHooks.ownThread();
     if (!NativeCivilianActors.owns(body)) throw new IllegalArgumentException("unowned_locomotion");
+    // The committed REST adapter owns the one seated recovery update per physics frame.
+    // IsoPlayer.updateEndurance delegates to that same method while sitting.
+    if (body.isSittingOnFurniture()) return;
     try {
       boolean prior = moving.getBoolean(body);
       float oldSpeed = body.currentSpeed;

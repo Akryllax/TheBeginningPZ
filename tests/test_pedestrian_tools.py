@@ -2,8 +2,10 @@
 
 from pathlib import Path
 import socket
+import struct
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 from lupa.lua51 import LuaRuntime
@@ -11,6 +13,93 @@ from lupa.lua51 import LuaRuntime
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import runtime_control  # noqa: E402 - project-local scripts path added above
+
+
+class RuntimeRequest:
+    version = 1
+    world = "world"
+    epoch = "epoch"
+    request_id = "status-32"
+    operation = 2
+
+    def SerializeToString(self):
+        return b"small-status-request"
+
+
+class RuntimeChannel:
+    def __init__(self, response):
+        self.response = bytearray(response)
+        self.sent = bytearray()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return None
+
+    def settimeout(self, _timeout):
+        pass
+
+    def connect(self, _address):
+        pass
+
+    def sendall(self, data):
+        self.sent.extend(data)
+
+    def recv(self, size):
+        chunk = bytes(self.response[:size])
+        del self.response[:size]
+        return chunk
+
+
+def fake_runtime_protocol(reply):
+    return SimpleNamespace(
+        Request=SimpleNamespace(HELLO=1), Reply=SimpleNamespace(FromString=lambda _payload: reply)
+    )
+
+
+def test_runtime_exchange_accepts_32_actor_sized_reply(monkeypatch):
+    payload = b"r" * (20 * 1024)
+    reply = SimpleNamespace(
+        version=1,
+        request_id="status-32",
+        world="world",
+        epoch="epoch",
+    )
+    channel = RuntimeChannel(struct.pack("!I", len(payload)) + payload)
+    monkeypatch.setattr(runtime_control.socket, "socket", lambda *_args: channel)
+
+    received = runtime_control.exchange(
+        "runtime.sock", RuntimeRequest(), fake_runtime_protocol(reply)
+    )
+
+    assert received is reply
+    assert len(channel.sent) > 4
+    assert struct.unpack("!I", channel.sent[:4])[0] == len(channel.sent) - 4
+    assert len(payload) > runtime_control.MAX_REQUEST_FRAME
+    assert len(payload) <= runtime_control.MAX_REPLY_FRAME
+
+
+def test_runtime_exchange_keeps_request_cap_at_16k(monkeypatch):
+    request = RuntimeRequest()
+    request.SerializeToString = lambda: b"x" * (runtime_control.MAX_REQUEST_FRAME + 1)
+    monkeypatch.setattr(
+        runtime_control.socket,
+        "socket",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("opened oversized request socket")),
+    )
+
+    with pytest.raises(ValueError, match="Request frame exceeds runtime limit"):
+        runtime_control.exchange("runtime.sock", request, fake_runtime_protocol(None))
+
+
+def test_runtime_exchange_rejects_reply_over_256k(monkeypatch):
+    size = runtime_control.MAX_REPLY_FRAME + 1
+    channel = RuntimeChannel(struct.pack("!I", size))
+    monkeypatch.setattr(runtime_control.socket, "socket", lambda *_args: channel)
+
+    with pytest.raises(ValueError, match="Reply frame exceeds runtime limit"):
+        runtime_control.exchange("runtime.sock", RuntimeRequest(), fake_runtime_protocol(None))
 
 
 def test_receive_handles_fragmentation_and_disconnect():

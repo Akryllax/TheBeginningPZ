@@ -49,6 +49,12 @@ final class HeadlessCivilianHarness {
   private NativeRoutineBatch routine;
   private final boolean houseEnabled;
   private NativeHouseRoutineBatch house;
+  private NativeStreetBatch street;
+  private final int streetCount;
+  private final boolean streetCleanupCheck;
+  private final boolean navigationEnabled, restEnabled;
+  private NativeMovementQualification navigation;
+  private NativeRestQualification rest;
   private final boolean survivalEnabled;
   private NativeSurvivalBatch survival;
   private CivilianPool.Token deathToken;
@@ -87,11 +93,22 @@ final class HeadlessCivilianHarness {
       throw new IllegalArgumentException("headless_report_path");
     this.world = world;
     this.epoch = epoch;
+    streetCount =
+        Boolean.parseBoolean(p.getProperty("headless.street", "false"))
+            ? Integer.parseInt(p.getProperty("headless.street.count", "32"))
+            : 0;
+    streetCleanupCheck =
+        Boolean.parseBoolean(p.getProperty("headless.street.cleanup_check", "false"));
+    if (streetCleanupCheck && streetCount != 4)
+      throw new IllegalArgumentException("cleanup_check_four_slots");
     houseEnabled = Boolean.parseBoolean(p.getProperty("headless.house", "false"));
     plannerEnabled = Boolean.parseBoolean(p.getProperty("headless.planner", "false"));
     travelOnly = Boolean.parseBoolean(p.getProperty("headless.travel_only", "false"));
     if (travelOnly && !plannerEnabled)
       throw new IllegalArgumentException("travel_requires_planner");
+    navigationEnabled = Boolean.parseBoolean(p.getProperty("headless.navigation_check", "false"));
+    restEnabled = Boolean.parseBoolean(p.getProperty("headless.rest", "false"));
+    if (restEnabled && !plannerEnabled) throw new IllegalArgumentException("rest_requires_planner");
     combatProbe = Boolean.parseBoolean(p.getProperty("headless.combat_probe", "false"));
     survivalEnabled = Boolean.parseBoolean(p.getProperty("headless.survival", "false"));
   }
@@ -113,8 +130,24 @@ final class HeadlessCivilianHarness {
     long begin = System.nanoTime();
     try {
       if (failureCleanupAt != 0) {
-        if (house.abort(begin)) finish();
-        else if (begin - failureCleanupAt > 10_000_000_000L) {
+        if (street != null || rest != null) NativeStreetScene.keepLoaded();
+        if (house != null || navigation != null) NativeHouseScene.keepLoaded();
+        boolean cleaned =
+            street != null
+                ? street.abort(begin)
+                : house != null
+                    ? house.abort(begin)
+                    : navigation != null
+                        ? navigation.abort(begin)
+                        : rest != null && rest.abort(begin);
+        if (cleaned) {
+          if (streetCleanupCheck
+              && failure.equals("IllegalStateException:native_injected_partial_setup")) {
+            pass("partial_setup_cleanup", "expected setup failure reconciled: " + street.summary());
+            failure = "";
+          }
+          finish();
+        } else if (begin - failureCleanupAt > 10_000_000_000L) {
           failure += ";cleanup_timeout_resources_retained";
           finish();
         }
@@ -133,15 +166,46 @@ final class HeadlessCivilianHarness {
       }
       if (!GameServer.Players.isEmpty()) throw new IllegalStateException("real_player_connected");
       if (begin - started
-          > (survivalEnabled || plannerEnabled || houseEnabled
+          > (survivalEnabled || plannerEnabled || houseEnabled || navigationEnabled || restEnabled
               ? 600_000_000_000L
               : 240_000_000_000L)) throw new IllegalStateException("batch_timeout_phase_" + phase);
-      if (!plannerEnabled && !houseEnabled && phase != 23 && begin - phaseAt > 60_000_000_000L)
+      if (!plannerEnabled
+          && !houseEnabled
+          && !navigationEnabled
+          && !restEnabled
+          && phase != 23
+          && begin - phaseAt > 60_000_000_000L)
         throw new IllegalStateException("phase_timeout_" + phase);
+      if (navigationEnabled) {
+        if (navigation == null) navigation = new NativeMovementQualification(epoch);
+        if (navigation.tick(begin)) {
+          if (navigation.qualified()) pass("native_navigation_check", navigation.summary());
+          finish();
+        }
+        return;
+      }
+      if (restEnabled) {
+        NativeStreetScene.keepLoaded();
+        if (ServerMap.instance.getGridSquare(10756, 9856, 0) == null) return;
+        if (rest == null) rest = new NativeRestQualification(world, epoch, report.getParent());
+        if (rest.tick(begin)) {
+          pass("native_rest_qualification", rest.summary());
+          finish();
+        }
+        return;
+      }
       // Native ServerMap loading interest without a fake network player or account.
       // The integer overload accepts B42 chunk coordinates (8 tiles), not world tiles.
       if (!houseEnabled)
         ServerMap.instance.characterIn(Math.floorDiv(10756, 8), Math.floorDiv(9856, 8), 5);
+      if (streetCount > 0) {
+        if (street == null) street = new NativeStreetBatch(epoch, streetCount, streetCleanupCheck);
+        if (street.tick(begin)) {
+          pass(streetCount == 2 ? "courtesy_pair" : "street_population", street.summary());
+          finish();
+        }
+        return;
+      }
       if (houseEnabled) {
         if (house == null) house = new NativeHouseRoutineBatch(epoch);
         if (house.tick(begin)) {
@@ -852,7 +916,8 @@ final class HeadlessCivilianHarness {
         finish();
       } else {
         failure = diagnostic;
-        if (house != null) failureCleanupAt = begin;
+        if (house != null || street != null || navigation != null || rest != null)
+          failureCleanupAt = begin;
         else finish();
       }
     } finally {
@@ -948,14 +1013,27 @@ final class HeadlessCivilianHarness {
     if (finished) return;
     finished = true;
     try {
-      var measuredActors = house == null ? actors : house.metricActors();
+      var measuredActors =
+          street != null
+              ? street.metricActors()
+              : house != null
+                  ? house.metricActors()
+                  : navigation != null
+                      ? navigation.metricActors()
+                      : rest != null ? rest.metricActors() : actors;
+      String reportStatus =
+          !failure.isEmpty()
+              ? "failed"
+              : navigationEnabled && navigation != null && !navigation.qualified()
+                  ? "unavailable"
+                  : "passed";
       String json =
           "{\"world\":"
               + quote(world)
               + ",\"epoch\":"
               + quote(epoch)
               + ",\"status\":"
-              + quote(failure.isEmpty() ? "passed" : "failed")
+              + quote(reportStatus)
               + ",\"failure\":"
               + quote(failure)
               + ",\"phase\":"
@@ -963,6 +1041,18 @@ final class HeadlessCivilianHarness {
               + ",\"clients\":0,\"cases\":["
               + String.join(",", checks)
               + "]"
+              + ",\"worker_metrics\":"
+              + quote(ResidentPlannerBridge.workerMetrics())
+              + ",\"agent_tick_p95_ms\":"
+              + ScenarioAgent.tickWork.percentile(.95)
+              + ",\"agent_tick_p99_ms\":"
+              + ScenarioAgent.tickWork.percentile(.99)
+              + ",\"agent_tick_max_ms\":"
+              + ScenarioAgent.tickWork.max / 1_000_000.0
+              + ",\"agent_resident_steady_p95_ms\":"
+              + ScenarioAgent.residentSteadyWork.percentile(.95)
+              + ",\"agent_resident_steady_p99_ms\":"
+              + ScenarioAgent.residentSteadyWork.percentile(.99)
               + ",\"work_p95_ms\":"
               + timing.percentile(.95)
               + ",\"work_p99_ms\":"
@@ -980,11 +1070,27 @@ final class HeadlessCivilianHarness {
               + ",\"warm_max_ms\":"
               + (measuredActors == null ? 0 : measuredActors.warmTiming.max / 1e6)
               + ",\"constructed\":"
-              + (house != null
-                  ? house.constructed()
-                  : routine != null
-                      ? routine.constructed()
-                      : actors == null ? 0 : actors.constructed)
+              + (street != null
+                  ? street.constructed()
+                  : house != null
+                      ? house.constructed()
+                      : navigation != null
+                          ? navigation.constructed()
+                          : routine != null
+                              ? routine.constructed()
+                              : measuredActors == null ? 0 : measuredActors.constructed)
+              + ",\"street_component_costs\":"
+              + quote(street == null ? "not_run" : street.componentCosts())
+              + ",\"street_summary\":"
+              + quote(street == null ? "not_run" : street.summary())
+              + ",\"street_work_p95_ms\":"
+              + (street == null ? 0 : street.work.percentile(.95))
+              + ",\"street_work_p99_ms\":"
+              + (street == null ? 0 : street.work.percentile(.99))
+              + ",\"street_active_work_p95_ms\":"
+              + (street == null ? 0 : street.activeWork.percentile(.95))
+              + ",\"street_active_work_p99_ms\":"
+              + (street == null ? 0 : street.activeWork.percentile(.99))
               + ",\"house_summary\":"
               + quote(house == null ? "not_run" : house.summary())
               + ",\"house_work_p95_ms\":"
@@ -993,6 +1099,16 @@ final class HeadlessCivilianHarness {
               + (house == null ? 0 : house.work.percentile(.99))
               + ",\"house_work_max_ms\":"
               + (house == null ? 0 : house.work.max / 1e6)
+              + ",\"navigation_summary\":"
+              + quote(navigation == null ? "not_run" : navigation.summary())
+              + ",\"navigation_cases\":"
+              + (navigation == null ? "[]" : navigation.casesJson())
+              + ",\"navigation_work_p95_ms\":"
+              + (navigation == null ? 0 : navigation.workP95Ms())
+              + ",\"rest_summary\":"
+              + quote(rest == null ? "not_run" : rest.summary())
+              + ",\"rest_completed\":"
+              + (rest != null && rest.completed())
               + ",\"capacity_prewarmed\":"
               + (capacityActors == null ? 0 : capacityActors.constructed)
               + ",\"combat_probe\":"
@@ -1008,25 +1124,43 @@ final class HeadlessCivilianHarness {
               + ",\"survival_work_p99_ms\":"
               + (survival == null ? 0 : survival.work.percentile(.99))
               + ",\"reused\":"
-              + (house != null
-                  ? house.reused()
-                  : routine != null ? routine.reused() : actors == null ? 0 : actors.reused)
+              + (street != null
+                  ? street.reused()
+                  : house != null
+                      ? house.reused()
+                      : navigation != null
+                          ? navigation.reused()
+                          : routine != null
+                              ? routine.reused()
+                              : measuredActors == null ? 0 : measuredActors.reused)
               + ",\"parked\":"
-              + (house != null
-                  ? house.parked()
-                  : routine != null ? routine.parked() : actors == null ? 0 : actors.parkedCount())
+              + (street != null
+                  ? street.parked()
+                  : house != null
+                      ? house.parked()
+                      : navigation != null
+                          ? navigation.parked()
+                          : routine != null
+                              ? routine.parked()
+                              : measuredActors == null ? 0 : measuredActors.parkedCount())
               + ",\"performance_gate\":\"short functional batch; release-cap qualification"
               + " pending\",\"occupied\":"
-              + (house != null
-                  ? house.occupied()
-                  : routine != null ? routine.occupied() : pool == null ? 0 : pool.occupied())
+              + (street != null
+                  ? street.occupied()
+                  : house != null
+                      ? house.occupied()
+                      : navigation != null
+                          ? navigation.occupied()
+                          : routine != null
+                              ? routine.occupied()
+                              : rest != null ? rest.occupied() : pool == null ? 0 : pool.occupied())
               + ",\"pending_gates\":["
               + (survivalEnabled && failure.isEmpty() ? "" : "\"timed_attack_executor\",")
               + "\"timed_attack_visual_alignment\",\"incoming_zombie_contact\",\"combat_to_death_integration\",\"corpse_save_reload\",\"thirty_two_active_combat\",\"moving_obstacles\",\"stairs_climbing\",\"visual\",\"two_client_replication\",\"client_owned_hunters\"]}\n";
       Path temp = report.resolveSibling(report.getFileName() + ".tmp");
       Files.writeString(temp, json);
       Files.move(temp, report, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-      System.out.println("[CivilianHeadless] FINISHED " + (failure.isEmpty() ? "passed" : failure));
+      System.out.println("[CivilianHeadless] FINISHED " + reportStatus + " " + failure);
     } catch (Exception error) {
       error.printStackTrace();
     }

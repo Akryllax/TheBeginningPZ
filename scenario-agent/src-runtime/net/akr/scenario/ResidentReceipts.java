@@ -41,6 +41,10 @@ final class ResidentReceipts {
     if (outcome.equals(entries.get(outcome.key()))) entries.remove(outcome.key());
   }
 
+  synchronized boolean owns(String resident) {
+    return entries.keySet().stream().anyMatch(k -> k.resident().equals(resident));
+  }
+
   synchronized int size() {
     return entries.size();
   }

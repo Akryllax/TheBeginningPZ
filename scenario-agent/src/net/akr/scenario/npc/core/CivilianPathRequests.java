@@ -53,6 +53,7 @@ public final class CivilianPathRequests<B> {
   private long lastTick = Long.MIN_VALUE;
   private int running;
   private final IntSupplier speculativeLimit;
+  private final IntSupplier capacity;
 
   public CivilianPathRequests(Driver<B> driver, Predicate<Key> current) {
     this(driver, current, () -> 1);
@@ -61,6 +62,15 @@ public final class CivilianPathRequests<B> {
   /** Supply a server-local limit; active navigation always takes admission priority. */
   public CivilianPathRequests(
       Driver<B> driver, Predicate<Key> current, IntSupplier speculativeLimit) {
+    this(driver, current, speculativeLimit, () -> 4);
+  }
+
+  public CivilianPathRequests(
+      Driver<B> driver,
+      Predicate<Key> current,
+      IntSupplier speculativeLimit,
+      IntSupplier capacity) {
+    this.capacity = capacity;
     this.speculativeLimit = speculativeLimit;
     this.driver = driver;
     this.current = current;
@@ -78,14 +88,14 @@ public final class CivilianPathRequests<B> {
     Objects.requireNonNull(goal);
     if (key.actor() == null
         || key.actor().slot() < 4096
-        || key.actor().slot() > 4099
+        || key.actor().slot() >= 4096 + capacity.getAsInt()
         || !current.test(key)) return false;
     Job existing = jobs.get(key.actor());
     if (existing != null && existing.key.equals(key)) return true;
     // A different generation of the same physical slot must first cancel the old mover.
     for (Job old : new ArrayList<>(jobs.values()))
       if (old.key.actor().slot() == key.actor().slot()) cancel(old.key.actor());
-    if (jobs.size() >= 4) return false;
+    if (jobs.size() >= capacity.getAsInt()) return false;
     Job added = new Job(key, body, start, goal, now);
     added.speculative = speculative;
     jobs.put(key.actor(), added);

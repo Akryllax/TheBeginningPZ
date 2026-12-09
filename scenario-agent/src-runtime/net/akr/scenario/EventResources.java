@@ -23,6 +23,16 @@ final class EventResources {
     }
   }
 
+  private final boolean street;
+
+  EventResources() {
+    this(false);
+  }
+
+  EventResources(boolean street) {
+    this.street = street;
+  }
+
   private final LinkedHashSet<Resource> owned = new LinkedHashSet<>();
 
   void acquire(Resource resource) {
@@ -31,11 +41,11 @@ final class EventResources {
     long entities = owned.stream().filter(r -> entity(r.kind())).count();
     long pedestrians =
         owned.stream().filter(r -> r.kind() == Kind.PEDESTRIAN || r.kind() == Kind.ACTOR).count();
-    if (owned.size() >= 32
+    if (owned.size() >= (street ? 96 : 32)
         || (resource.kind() == Kind.VEHICLE && vehicles >= 2)
         || ((resource.kind() == Kind.PEDESTRIAN || resource.kind() == Kind.ACTOR)
-            && pedestrians >= 4)
-        || (entity(resource.kind()) && entities >= 8))
+            && pedestrians >= (street ? 32 : 4))
+        || (entity(resource.kind()) && entities >= (street ? 32 : 8)))
       throw new IllegalStateException("resource_capacity");
     owned.add(resource);
   }

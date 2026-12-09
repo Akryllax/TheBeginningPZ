@@ -44,6 +44,8 @@ K.Dispatch.on(K.instance().dispatch, "OnRenderTick", "AKRDevTools.frameSamples",
     local e = AKREncounterClient
     if e and getTimestampMs() - e.received <= 2500 then
         local stages = {
+            BASELINE = 10,
+            SETTLING = 11,
             WAIT_OBSERVER = 0,
             PREWARM = 1,
             MATERIALIZE = 2,
@@ -55,7 +57,12 @@ K.Dispatch.on(K.instance().dispatch, "OnRenderTick", "AKRDevTools.frameSamples",
             CLEANING = 8,
             COMPLETE = 9,
         }
-        c = { epoch = e.epoch, count = e.count, phase = stages[e.stage] or -1, wave = 0 }
+        c = {
+            epoch = e.epoch,
+            count = e.stage == "BASELINE" and 0 or e.count,
+            phase = stages[e.stage] or -1,
+            wave = 0,
+        }
         if S.event ~= e.event then
             print("[AKRFrameEvent] " .. e.event)
             S.event = e.event
@@ -86,4 +93,38 @@ K.Dispatch.on(K.instance().dispatch, "OnRenderTick", "AKRDevTools.frameSamples",
         S.bins[bin] = (S.bins[bin] or 0) + 1
     end
     S.last = now
+end)
+
+-- Keep observing through stale-config recovery: that is precisely when update gaps matter.
+local U = { last = 0, start = 0, n = 0, max = 0, hours = 0, event = "" }
+K.Dispatch.on(K.instance().dispatch, "OnTick", "AKRDevTools.updateSamples", function()
+    local e = AKREncounterClient
+    if not e or not e.event or not getSpecificPlayer(0) then
+        return
+    end
+    local now = getTimestampMs()
+    local hours = getGameTime():getWorldAgeHours()
+    if U.event ~= e.event then
+        U = { last = now, start = now, n = 0, max = 0, hours = hours, event = e.event }
+        return
+    end
+    U.n = U.n + 1
+    U.max = math.max(U.max, math.max(0, now - U.last))
+    U.last = now
+    if now - U.start >= 5000 then
+        print(
+            string.format(
+                "[AKRUpdateWindow] t=%d stage=%s n=%d max_gap_ms=%d world_hours_advanced=%.8f",
+                now,
+                tostring(e.stage),
+                U.n,
+                U.max,
+                hours - U.hours
+            )
+        )
+        U.start = now
+        U.n = 0
+        U.max = 0
+        U.hours = hours
+    end
 end)

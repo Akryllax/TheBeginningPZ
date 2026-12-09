@@ -3,6 +3,7 @@ package net.akr.scenario;
 import static net.akr.scenario.npc.core.CivilianNavigation.*;
 
 import java.util.*;
+import net.akr.scenario.npc.core.CivilianMovementPolicy;
 import net.akr.scenario.npc.core.CivilianPool;
 import net.akr.scenario.npc.core.CivilianTraversal;
 import zombie.characters.IsoPlayer;
@@ -12,6 +13,14 @@ import zombie.characters.IsoPlayer;
  * emulated.
  */
 public final class NativeCivilianTraversal implements CivilianTraversal.Port {
+  enum CourtesyProgress {
+    WAITING,
+    MOVING,
+    COMPLETE,
+    BLOCKED,
+    THREAT
+  }
+
   private final CivilianPool.Token token;
   private final IsoPlayer body;
   private final NativeCivilianActors actors;
@@ -21,7 +30,8 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
   private long lastFrame;
   private double remaining, speed = 1.45;
   private boolean doorOpened, cautious;
-  private double predictionDistance;
+  private final CivilianMovementPolicy.MovementPrediction prediction =
+      new CivilianMovementPolicy.MovementPrediction();
   private boolean avoidanceLimited;
 
   public NativeCivilianTraversal(
@@ -39,6 +49,7 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
   }
 
   public void frame() {
+    prediction.reset();
     avoidanceLimited = false;
     actors.beginMovementFrame(body);
     actors.locomotionTick(body);
@@ -48,11 +59,16 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
   }
 
   public void endFrame() {
-    actors.endMovementFrame(body, Math.min(predictionDistance, actors.commandedSpeed(body) * .6));
+    try {
+      actors.endMovementFrame(
+          body, Math.min(prediction.distance(), actors.commandedSpeed(body) * .6));
+    } finally {
+      prediction.reset();
+    }
   }
 
   public void forecast(Result route, int next, Result continuation, boolean stopping) {
-    predictionDistance = 0;
+    prediction.reset();
     cautious = active != null && to.action() == Action.DOOR;
     if (active == null || avoidanceLimited) return;
     double dx = to.at().x() + .5 - body.getX(),
@@ -79,7 +95,7 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
             || target.at().z() != (int) body.getZ()
             || along < 0
             || Math.abs(tx * dy - ty * dx) > .02) {
-          cautious = predictionDistance < 2;
+          cautious = prediction.distance() < 2;
           return;
         }
         // Prediction may cross collinear tile boundaries, never an unverified turn/door.
@@ -90,7 +106,19 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
             return;
           }
         }
-        predictionDistance = along;
+        double corridorDistance = Math.min(along, actors.commandedSpeed(body) * .6);
+        float corridorX = (float) (body.getX() + dx * corridorDistance),
+            corridorY = (float) (body.getY() + dy * corridorDistance);
+        boolean corridorClear =
+            corridorDistance > .01
+                && avoidance.predictionClear(corridorX, corridorY, actors.commandedSpeed(body))
+                && NativeCivilianActors.collisionClear(
+                    body, corridorX, corridorY, (int) body.getZ());
+        prediction.setVerified(actors.commandedSpeed(body) * .6, corridorDistance, corridorClear);
+        if (!corridorClear) {
+          cautious = true;
+          return;
+        }
         previous = target.at();
         if (stopping || along >= actors.commandedSpeed(body) * .6) return;
       }
@@ -103,6 +131,75 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
     remaining = 0;
     actors.stop(body);
     actors.locomotionTick(body);
+  }
+
+  float[] courtesyTarget(float requesterX, float requesterY) {
+    if (active != null) return null;
+    return avoidance.courtesyTarget(requesterX, requesterY);
+  }
+
+  /** A brief route-less WALK using this Actor's own frame, token and collision-checked port. */
+  CourtesyProgress courtesyWalk(float tx, float ty) {
+    GameHooks.ownThread();
+    prediction.reset();
+    if (active != null || body.isDead()) return CourtesyProgress.BLOCKED;
+    frame();
+    try {
+      double distance = Math.hypot(tx - body.getX(), ty - body.getY());
+      if (distance <= .08) {
+        actors.stop(body);
+        return CourtesyProgress.COMPLETE;
+      }
+      if (remaining <= 0) return CourtesyProgress.WAITING;
+      double effective = actors.movementSpeed(body, NativeCivilianActors.Gait.WALK);
+      double dt = Math.min(remaining, distance / Math.max(.001, effective));
+      // The native WALK transition begins at zero velocity. Retain the intent while it
+      // accelerates; a zero-length sweep cannot increase pre-existing body clearance.
+      if (effective * dt <= .001) return CourtesyProgress.WAITING;
+      var check = avoidance.courtesyClear(tx, ty, effective, dt);
+      if (check == NativeCivilianAvoidance.CourtesyCheck.THREAT) return CourtesyProgress.THREAT;
+      if (check != NativeCivilianAvoidance.CourtesyCheck.CLEAR) return CourtesyProgress.BLOCKED;
+      if (!actors.walk(token, body, tx, ty, effective, dt)) {
+        avoidance.reason = "courtesy_native:" + actors.movementFailure(body);
+        return CourtesyProgress.BLOCKED;
+      }
+      prediction.verifyToward(
+          body.getX(),
+          body.getY(),
+          tx,
+          ty,
+          effective * .6,
+          (fromX, fromY, corridorX, corridorY) ->
+              NativeCivilianActors.collisionClear(
+                      body, (float) corridorX, (float) corridorY, (int) body.getZ())
+                  && avoidance.courtesyPredictionClear((float) corridorX, (float) corridorY));
+      return Math.hypot(tx - body.getX(), ty - body.getY()) <= .08
+          ? CourtesyProgress.COMPLETE
+          : CourtesyProgress.MOVING;
+    } finally {
+      endFrame();
+    }
+  }
+
+  IsoPlayer blockedActor() {
+    return avoidance.blockedActor();
+  }
+
+  String courtesyReason() {
+    return avoidance.reason;
+  }
+
+  /** A stopped plain walk (or already-opened door step) has no pending native interaction. */
+  boolean interruptibleWalkingWait() {
+    return active != null
+        && to != null
+        && (to.action() == Action.WALK || to.action() == Action.DOOR && doorOpened)
+        && actors.commandedSpeed(body) <= .01
+        && avoidance.reason.startsWith("yield_");
+  }
+
+  boolean nativeActionActive() {
+    return active != null;
   }
 
   public boolean at(Step step) {
@@ -165,7 +262,7 @@ public final class NativeCivilianTraversal implements CivilianTraversal.Port {
     remaining = Math.max(0, remaining - dt);
     var target = avoidance.choose(tx, ty, effective, dt, to.action() == Action.WALK);
     if (target.detour() || target.waiting() || !avoidance.predictionClear(tx, ty, effective)) {
-      predictionDistance = 0;
+      prediction.reset();
       cautious = true;
       avoidanceLimited = true;
     }

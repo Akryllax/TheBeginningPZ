@@ -42,7 +42,13 @@ def prepare(
     house=False,
     prefetch_depth=1,
     travel_only=False,
+    street_count=0,
+    navigation_check=False,
+    rest=False,
+    cleanup_check=False,
 ):
+    if rest and not planner:
+        raise RuntimeError("rest_requires_planner")
     if running(m):
         raise RuntimeError("Headless test is already running; use civilian-headless status/stop")
     with socket.socket() as test:
@@ -105,6 +111,11 @@ def prepare(
         f"headless.planner={str(planner).lower()}\n"
         f"headless.travel_only={str(travel_only).lower()}\n"
         f"headless.house={str(house).lower()}\n"
+        f"headless.street={str(street_count > 0).lower()}\n"
+        f"headless.street.count={street_count}\n"
+        f"headless.street.cleanup_check={str(cleanup_check).lower()}\n"
+        f"headless.navigation_check={str(navigation_check).lower()}\n"
+        f"headless.rest={str(rest).lower()}\n"
         f"npc.prefetch.depth={prefetch_depth}\n"
         "bandits_update_file=/opt/upstream/BanditUpdate.lua\n",
     )
@@ -145,6 +156,40 @@ def stop(m):
     scenario.write_private(target / "container.log", m.redact(logs.stdout + logs.stderr))
 
 
+def validate_result(result, navigation_check=False, rest=False, cleanup_check=False):
+    if cleanup_check:
+        check = next(
+            (row for row in result.get("cases", []) if row.get("name") == "partial_setup_cleanup"),
+            None,
+        )
+        if (
+            not check
+            or check.get("status") != "passed"
+            or result.get("occupied") != 0
+            or result.get("parked") != 4
+            or result.get("constructed") != 4
+        ):
+            raise RuntimeError("Partial setup cleanup did not reconcile all four exact bodies")
+    if navigation_check:
+        cases = result.get("navigation_cases", [])
+        doorway = next((case for case in cases if case.get("name") == "opposing_doorway"), None)
+        obstacle = next((case for case in cases if case.get("name") == "static_obstacle"), None)
+        if doorway is None:
+            raise RuntimeError("Native navigation check produced no opposing_doorway evidence")
+        if doorway.get("status") != "passed":
+            state = "unavailable" if doorway.get("status") == "unavailable" else "failed"
+            raise RuntimeError(
+                f"Native navigation qualification {state}: "
+                f"{doorway.get('reason', 'unknown_reason')} ({doorway.get('detail', '')})"
+            )
+        if obstacle is None or obstacle.get("status") != "passed":
+            raise RuntimeError("Native navigation check lacks passed static_obstacle evidence")
+    if rest and result.get("rest_completed") is not True:
+        raise RuntimeError("Native REST qualification did not report completion")
+    if result.get("status") != "passed":
+        raise RuntimeError(f"Native test failed: {result.get('failure', '')}")
+
+
 def run(
     m,
     combat_probe=False,
@@ -153,9 +198,25 @@ def run(
     house=False,
     prefetch_depth=1,
     travel_only=False,
+    street_count=0,
+    navigation_check=False,
+    rest=False,
+    cleanup_check=False,
 ):
     m.run([m.PYTHON, m.ROOT / "scripts/build_scenario_agent.py", "--test", "--test-layer", "unit"])
-    data, target = prepare(m, combat_probe, survival, planner, house, prefetch_depth, travel_only)
+    data, target = prepare(
+        m,
+        combat_probe,
+        survival,
+        planner,
+        house,
+        prefetch_depth,
+        travel_only,
+        street_count,
+        navigation_check,
+        rest,
+        cleanup_check,
+    )
     m.run([m.PODMAN, "rm", CONTAINER], capture=True, check=False)
     m.run(
         [
@@ -174,7 +235,8 @@ def run(
             "-e",
             f"PZ_WORLD={data['world']}",
             "-e",
-            "JAVA_TOOL_OPTIONS=-javaagent:/opt/scenario/akr-scenario-agent.jar=/opt/scenario/scenario.properties",
+            "JAVA_TOOL_OPTIONS=-Dakr.scenario.streamedPath.failureTrace=true "
+            "-javaagent:/opt/scenario/akr-scenario-agent.jar=/opt/scenario/scenario.properties",
             "-v",
             f"{m.ROOT}/data/game-files:/pzserver:ro,z",
             "-v",
@@ -205,7 +267,14 @@ def run(
     print(f"Headless native world: {data['world']}; game UDP ports unpublished", flush=True)
     report = target / "ipc/native-report.json"
     deadline = time.monotonic() + (900 if survival else 600)
+    next_stats = 0.0
     while not report.exists():
+        if street_count and time.monotonic() >= next_stats:
+            import street_metrics
+
+            with (target / "resource-samples.jsonl").open("a") as samples:
+                samples.write(json.dumps(street_metrics.sample(m.PODMAN, CONTAINER)) + "\n")
+            next_stats = time.monotonic() + 10
         if not running(m):
             stop(m)
             raise RuntimeError(f"Headless server exited before report; see {target}/container.log")
@@ -217,12 +286,26 @@ def run(
     stop(m)
     print(json.dumps(result, indent=2), flush=True)
     print(f"Evidence: {report}", flush=True)
-    if result["status"] != "passed":
-        raise RuntimeError(f"Native test failed: {result['failure']}")
+    validate_result(
+        result, navigation_check=navigation_check, rest=rest, cleanup_check=cleanup_check
+    )
 
 
 def dispatch(m, arguments):
     action = arguments[0] if arguments else "run"
+    if action == "cleanup-check":
+        if len(arguments) != 1:
+            raise RuntimeError("Use civilian-headless cleanup-check")
+        return run(m, planner=True, street_count=4, cleanup_check=True)
+    if action == "courtesy":
+        if len(arguments) != 1:
+            raise RuntimeError("Use civilian-headless courtesy")
+        return run(m, planner=True, street_count=2)
+    if action == "street":
+        count = int(arguments[1]) if len(arguments) == 2 else 32
+        if len(arguments) > 2 or count not in (4, 16, 32):
+            raise RuntimeError("Use civilian-headless street [4|16|32]")
+        return run(m, planner=True, street_count=count)
     prefetch_depth = 1
     if len(arguments) == 2 and arguments[1].startswith("prefetch="):
         try:
@@ -235,17 +318,23 @@ def dispatch(m, arguments):
         raise RuntimeError("Use house/planner prefetch=0..6")
     if action == "travel":
         return run(m, planner=True, travel_only=True)
+    if action == "navigation-check":
+        return run(m, navigation_check=True)
+    if action == "rest":
+        return run(m, planner=True, rest=True)
     if action not in {
         "run",
         "combat-probe",
         "survival",
         "planner",
         "house",
+        "navigation-check",
+        "rest",
         "status",
         "stop",
     }:
         raise RuntimeError(
-            "Usage: ./dayone civilian-headless [run|combat-probe|survival|planner|travel|house|status|stop]"
+            "Usage: ./dayone civilian-headless [run|combat-probe|survival|planner|travel|house|navigation-check|rest|cleanup-check|courtesy|street|status|stop]"
         )
     if action in {"run", "combat-probe", "survival", "planner", "house"}:
         run(
