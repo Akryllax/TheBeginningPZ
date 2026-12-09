@@ -48,6 +48,8 @@ add_library(
     src/planner.cpp
     src/rules.cpp
     src/road.cpp
+    src/map_store.cpp
+    src/navigation_search.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/npc_control.pb.cc"
 )
 target_include_directories(npc_core PUBLIC src "${CMAKE_CURRENT_BINARY_DIR}")
@@ -58,7 +60,10 @@ target_link_libraries(akr-npc-service PRIVATE npc_core pthread)
 target_compile_options(akr-npc-service PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(npc-core-tests tests/core_test.cpp)
 target_link_libraries(npc-core-tests PRIVATE npc_core pthread)
+add_executable(npc-navigation-tests tests/navigation_test.cpp)
+target_link_libraries(npc-navigation-tests PRIVATE npc_core pthread)
 enable_testing()
+add_test(NAME npc-navigation COMMAND npc-navigation-tests)
 add_test(NAME npc-core COMMAND npc-core-tests "${CMAKE_CURRENT_SOURCE_DIR}/rules")
 install(TARGETS akr-npc-service RUNTIME DESTINATION bin)
 install(DIRECTORY rules DESTINATION share/akr-npc)

@@ -81,11 +81,14 @@ def connect(path, epoch="test-epoch"):
     hello.hello.build = "independent-python-wire-fixture"
     hello.hello.max_frame_bytes = MAX_FRAME
     hello.hello.max_residents = 64
+    hello.hello.capabilities.append("future_plans_v1")
     sock.sendall(packed(hello))
     result = receive(sock)
     assert result.HasField("hello") and result.request_id == 1
     assert result.world == "AKR_DayOne" and result.server_epoch == epoch
     assert result.hello.max_frame_bytes == MAX_FRAME and result.hello.max_residents == 64
+    assert "future_plans_v1" in result.hello.capabilities
+    assert result.hello.max_speculative_jobs == 1
     return sock
 
 
@@ -115,6 +118,39 @@ def observation(request=2, revision=1, count=1, prefix="resident-", epoch="test-
         r.work.y = 100
         r.shop.x = 130
         r.shop.y = 100
+    return msg
+
+
+def future_plan_request(request=3, epoch="future-plan-epoch", rest_target="seat:1"):
+    msg = envelope(request, epoch)
+    query = msg.future_plan_request
+    query.guard.source.resident_id = "resident-0"
+    query.guard.source.generation = 1
+    query.guard.source.facts_revision = 3
+    query.guard.source.plan_revision = 4
+    query.guard.source.expected_origin.x = 100
+    query.guard.source.expected_origin.y = 100
+    query.guard.predicted_terminal.resident_id = "resident-0"
+    query.guard.predicted_terminal.generation = 1
+    query.guard.predicted_terminal.facts_revision = 7
+    query.guard.predicted_terminal.plan_revision = 4
+    query.guard.predicted_terminal.expected_origin.x = 120
+    query.guard.predicted_terminal.expected_origin.y = 110
+    query.guard.predicted_terminal.geometry_revision = 2
+    query.guard.predecessor_action_id = "outing:4:last"
+    candidate = observation(90, 8, epoch=epoch).observations
+    candidate.residents[0].revision = 7
+    candidate.residents[0].plan_revision = 4
+    candidate.residents[0].position.x = 120
+    candidate.residents[0].position.y = 110
+    execution = candidate.residents[0].execution
+    execution.routine_enabled = True
+    execution.goal = "civilian_outing"
+    execution.status = "needs_plan"
+    execution.activity.CopyFrom(candidate.residents[0].position)
+    step = execution.routine_steps.add(kind=pb.REST, target_id=rest_target, duration_seconds=30)
+    step.target.CopyFrom(candidate.residents[0].position)
+    query.candidate.CopyFrom(candidate)
     return msg
 
 
@@ -215,11 +251,15 @@ def run(binary):
                 responses = [receive(sock) for _ in range(4)]
                 assert {x.request_id for x in responses} == {3, 4, 5, 6}
                 for response in responses:
+                    if response.HasField("status"):
+                        assert response.status.health == "busy"
+                        assert response.status.detail in {"completion_limit", "pending_batch_limit"}
+                        continue
                     assert response.HasField("plans")
                     assert len(response.plans.plans) + response.plans.deferred == 64
                     for plan in response.plans.plans:
                         assert len(plan.actions) <= 6 and plan.expansions <= 64
-                # Run a sustained workload through the actual two-worker queue.
+                # Run a sustained workload through the actual bounded worker queue.
                 timings = []
                 for i in range(30):
                     sent = time.perf_counter()
@@ -280,6 +320,28 @@ def run(binary):
                     assert plan.actions[0].locomotion == resident.execution.requested_locomotion
                     assert plan.actions[0].target == resident.execution.activity
             time.sleep(0.03)
+            with connect(path, "future-plan-epoch") as sock:
+                active = observation(2, 1, epoch="future-plan-epoch")
+                future = future_plan_request(3)
+                sock.sendall(packed(active) + packed(future))
+                answers = {result.request_id: result for result in (receive(sock), receive(sock))}
+                assert answers[2].HasField("plans") and len(answers[2].plans.plans) == 1
+                prefetched = answers[3]
+                assert prefetched.HasField("future_plan_result")
+                result = prefetched.future_plan_result
+                assert result.guard == future.future_plan_request.guard
+                assert result.plan.resident_id == "resident-0"
+                assert result.plan.based_on_revision == 7
+                assert len(result.plan.actions) == 1
+                action = result.plan.actions[0]
+                assert action.kind == pb.REST and action.target_id == "seat:1"
+                assert abs(action.duration_hours - 30 / 3600) < 1e-9
+                invalid = future_plan_request(4, rest_target="")
+                sock.sendall(packed(invalid))
+                rejected = receive(sock)
+                assert rejected.status.health == "rejected"
+                assert rejected.status.detail == "invalid_outing_rest"
+            time.sleep(0.03)
             with connect(path, "navigation-epoch") as sock:
                 trip = observation(epoch="navigation-epoch")
                 b = trip.observations
@@ -324,7 +386,7 @@ def run(binary):
                 message = envelope(2)
                 message.status.health = "heartbeat"
                 sock.sendall(packed(message))
-                assert receive(sock).status.workers == 2
+                assert receive(sock).status.workers == 4
             report = {
                 "scenarios": [
                     "handshake",
@@ -336,6 +398,8 @@ def run(binary):
                     "progress without replanning",
                     "duplicate terminal acknowledgment",
                     "phase-based continuation",
+                    "future plan request and active-plan independence",
+                    "REST milestone target and duration preservation",
                     "epoch rejection",
                     "reconnect",
                     "coalescing",

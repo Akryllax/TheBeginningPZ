@@ -81,7 +81,8 @@ bool validate(const pb::ObservationBatch &b, std::string &reason) {
         if (r.has_execution()) {
             const auto &e = r.execution();
             if (e.goal().size() > 64 || e.action_id().size() > 160 || e.status().size() > 32 ||
-                e.interrupt_reason().size() > 128 || e.routine_phase() > 3 ||
+                e.interrupt_reason().size() > 128 ||
+                e.routine_phase() > (e.goal() == "civilian_outing" ? 6u : 3u) ||
                 e.buffered_edges() > 8 ||
                 (e.requested_locomotion() != pb::LOCOMOTION_UNSPECIFIED &&
                  e.requested_locomotion() != pb::WALK_GAIT &&
@@ -91,6 +92,31 @@ bool validate(const pb::ObservationBatch &b, std::string &reason) {
                 (e.routine_enabled() && (!e.has_activity() || !point_ok(e.activity()) ||
                                          !r.has_home() || !point_ok(r.home()))))
                 return fail("invalid_execution_context");
+            if (e.goal() == "civilian_outing") {
+                if (!e.routine_enabled() || e.routine_steps_size() < 1 ||
+                    e.routine_steps_size() > 6 ||
+                    e.routine_phase() > static_cast<unsigned>(e.routine_steps_size()))
+                    return fail("invalid_outing");
+                for (const auto &step : e.routine_steps()) {
+                    if (!step.has_target() || !point_ok(step.target()) ||
+                        (step.kind() != pb::WALK && step.kind() != pb::WAIT &&
+                         step.kind() != pb::REST) ||
+                        (step.kind() == pb::WALK && step.locomotion() != pb::WALK_GAIT &&
+                         step.locomotion() != pb::RUN) ||
+                        !std::isfinite(step.wait_seconds()) || step.wait_seconds() < 0 ||
+                        step.wait_seconds() > 90)
+                        return fail("invalid_outing_step");
+                    if (step.kind() == pb::REST) {
+                        if (step.target_id().empty() || step.target_id().size() > 128 ||
+                            !std::isfinite(step.duration_seconds()) ||
+                            step.duration_seconds() < 1 || step.duration_seconds() > 180)
+                            return fail("invalid_outing_rest");
+                    } else if (!step.target_id().empty() || step.duration_seconds() != 0) {
+                        return fail("unexpected_outing_rest_fields");
+                    }
+                }
+            } else if (e.routine_steps_size())
+                return fail("unexpected_outing_steps");
         }
     std::set<uint32_t> nodes;
     for (const auto &n : b.road_nodes())
@@ -351,9 +377,13 @@ pb::Plan Planner::plan(const pb::ObservationBatch &batch, const pb::Resident &re
                                           resident.execution().requested_locomotion() == pb::RUN
                                       ? pb::RUN
                                       : pb::WALK_GAIT);
+        if (result.goal() == "civilian_outing" && action.kind() == pb::WALK)
+            action.set_locomotion(resident.execution()
+                                      .routine_steps(resident.execution().routine_phase() + i)
+                                      .locomotion());
         else if (action.kind() == pb::FLEE)
             action.set_locomotion(pb::RUN);
-        else
+        else if (action.kind() != pb::WALK)
             action.set_locomotion(pb::IDLE);
         id << resident.id() << ':' << resident.generation() << ':' << result.plan_revision() << ':'
            << resident.revision() << ':' << i;

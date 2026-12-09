@@ -166,6 +166,65 @@ int main(int argc, char **argv) {
             e->set_routine_phase(2);
             require(!validate(travel, reason), "invalid travel milestone rejected");
         }
+        {
+            auto outing = fixture();
+            auto *r = outing.mutable_residents(0);
+            auto *e = r->mutable_execution();
+            e->set_routine_enabled(true);
+            e->set_goal("civilian_outing");
+            e->set_status("needs_plan");
+            *e->mutable_activity() = at(100, 110);
+            for (int i = 0; i < 6; ++i) {
+                auto *step = e->add_routine_steps();
+                step->set_kind(i % 2 == 0 ? npc::pb::WALK : npc::pb::WAIT);
+                step->set_locomotion(i % 2 == 0 ? npc::pb::RUN : npc::pb::IDLE);
+                *step->mutable_target() = at(100, 110 + i);
+                step->set_wait_seconds(i % 2 == 0 ? 0 : 5);
+            }
+            for (int phase = 0; phase < 6; ++phase) {
+                e->set_routine_phase(phase);
+                require(validate(outing, reason), "bounded outing validates");
+                auto proposed = planner.plan(outing, *r);
+                require(proposed.goal() == "civilian_outing" &&
+                            proposed.actions_size() == 6 - phase,
+                        "outing resumes exact unfinished suffix");
+                for (int j = 0; j < proposed.actions_size(); ++j) {
+                    require(proposed.actions(j).target().y() == 110 + phase + j,
+                            "outing milestone order preserved");
+                    if (proposed.actions(j).kind() == npc::pb::WALK)
+                        require(proposed.actions(j).locomotion() == npc::pb::RUN,
+                                "per-milestone RUN retained");
+                }
+            }
+            e->add_routine_steps();
+            require(!validate(outing, reason), "seventh milestone rejected");
+        }
+        {
+            auto outing = fixture();
+            auto *resident = outing.mutable_residents(0);
+            auto *execution = resident->mutable_execution();
+            execution->set_routine_enabled(true);
+            execution->set_goal("civilian_outing");
+            execution->set_status("needs_plan");
+            *execution->mutable_activity() = at(100, 110);
+            auto *step = execution->add_routine_steps();
+            step->set_kind(npc::pb::REST);
+            *step->mutable_target() = at(100, 110);
+            step->set_target_id("seat:fixture:1");
+            step->set_duration_seconds(30);
+            require(validate(outing, reason), "concrete bounded REST milestone validates");
+            auto proposed = planner.plan(outing, *resident);
+            require(proposed.actions_size() == 1 && proposed.actions(0).kind() == npc::pb::REST,
+                    "REST milestone reaches returned plan");
+            require(proposed.actions(0).target_id() == "seat:fixture:1" &&
+                        std::abs(proposed.actions(0).duration_hours() - 30.0 / 3600.0) < 1e-9,
+                    "REST target and seconds are preserved");
+            step->clear_target_id();
+            require(!validate(outing, reason), "REST milestone needs a concrete target id");
+            step->set_target_id("seat:fixture:1");
+            step->set_duration_seconds(181);
+            require(!validate(outing, reason), "REST duration is bounded");
+        }
         auto plan = planner.plan(b, b.residents(0));
         has(plan, npc::pb::WALK);
         has(plan, npc::pb::WORK);

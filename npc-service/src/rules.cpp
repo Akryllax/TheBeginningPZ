@@ -229,6 +229,21 @@ struct Rules::Impl {
             number(L, "routine_phase", r.execution().routine_phase());
             boolean(L, "collect_item", r.execution().collect_item());
             point(L, "activity", r.execution().activity());
+            boolean(L, "outing_enabled", r.execution().goal() == "civilian_outing");
+            lua_createtable(L, r.execution().routine_steps_size(), 0);
+            int index = 0;
+            for (const auto &step : r.execution().routine_steps()) {
+                lua_createtable(L, 0, 5);
+                const char *kind = step.kind() == pb::WALK   ? "WALK"
+                                   : step.kind() == pb::REST ? "REST"
+                                                             : "WAIT";
+                string(L, "kind", kind);
+                point(L, "target", step.target());
+                string(L, "target_id", step.target_id());
+                number(L, "duration_seconds", step.duration_seconds());
+                lua_rawseti(L, -2, ++index);
+            }
+            lua_setfield(L, -2, "routine_steps");
         }
         point(L, "position", r.position());
         if (r.has_home())

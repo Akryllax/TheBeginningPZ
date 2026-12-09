@@ -62,6 +62,30 @@ return function(c)
             animation = animation or "",
         }
     end
+    if c.outing_enabled then
+        local phase, steps = c.routine_phase or 0, c.routine_steps
+        d.initial = (1 << phase) - 1
+        d.goal, d.reason = "civilian_outing", "committed_outing"
+        d.goal_mask, d.goal_value = (1 << #steps) - 1, (1 << #steps) - 1
+        for i, step in ipairs(steps) do
+            local prefix, bit = (1 << (i - 1)) - 1, 1 << (i - 1)
+            local duration = step.kind == "REST" and (step.duration_seconds or 0) / 3600 or 0
+            add(
+                "milestone_" .. i,
+                step.kind,
+                step.target,
+                prefix | bit,
+                prefix,
+                bit,
+                0,
+                1,
+                duration,
+                step.target_id or "",
+                step.kind == "WALK" and "Walk" or "Idle"
+            )
+        end
+        return d
+    end
     if c.travel_enabled then
         d.initial = c.routine_phase == 0 and 0 or 1
         d.goal = "civilian_travel"

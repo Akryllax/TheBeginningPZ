@@ -111,6 +111,9 @@ message CivilianEncounterCase {
     // Real house exit, exact container item collection, and return through native doors.
     HOUSE_ROUTINE = 7;
     HOUSE_BLOCKED = 8;
+    STREET_ROUTINE =
+        9; // Disposable neighborhood, normal four-resident or explicit 32 stress profile.
+    FURNITURE_REST = 10; // One civilian, exact native seat, recovery, exit and home return.
   }
   Scenario scenario = 1;
   uint32 actors = 2;
@@ -162,6 +165,36 @@ message EncounterPair {
   double client_y = 41;
   double replica_peak_gap = 42;
   string client_visibility = 43;
+  double raw_replica_peak_gap = 44; // Includes retained/off-screen replicas; not visual acceptance.
+  bool replica_comparable = 45;
+  bool replica_relevant = 46;
+  double replica_packet_age_ms = 47;
+  uint64 client_sample_ms = 48;
+  string navigation_diagnostic = 49;
+  string blocking_reason = 50;
+  uint32 prefetch_hits = 51;
+  uint32 prefetch_discards = 52;
+  string furniture_rest_target = 53;
+  int32 furniture_rest_target_x = 54;
+  int32 furniture_rest_target_y = 55;
+  int32 furniture_rest_target_z = 56;
+  int32 furniture_rest_target_index = 57;
+  string furniture_rest_target_sprite = 58;
+  bool client_rest_observation_valid = 59;
+  bool client_is_sitting_on_furniture = 60;
+  bool client_sit_on_furniture_started = 61;
+  bool client_sit_object_present = 62;
+  int32 client_sit_object_x = 63;
+  int32 client_sit_object_y = 64;
+  int32 client_sit_object_z = 65;
+  int32 client_sit_object_index = 66;
+  string client_sit_object_sprite = 67;
+  bool furniture_rest_client_seated = 68;
+  bool furniture_rest_client_animation_started = 69;
+  uint32 furniture_rest_client_seated_reports = 70;
+  uint64 furniture_rest_client_seated_span_ms = 71;
+  bool furniture_rest_client_exit_confirmed = 72;
+  uint32 furniture_rest_client_exit_reports = 73;
 }
 message EncounterProgress {
   string stage = 1;
@@ -184,6 +217,27 @@ message EncounterProgress {
   string inventory_digest = 18;
   uint32 viewing_spots = 19;
   repeated EncounterViewer viewers = 20;
+  uint32 frontage_houses = 21;
+  uint32 completed_outings = 22;
+  uint32 street_elapsed_seconds = 23;
+  uint32 walking_residents = 24;
+  uint32 running_residents = 25;
+  uint32 waiting_residents = 26;
+  double street_tick_p95_ms = 27;
+  double street_tick_p99_ms = 28;
+  string furniture_rest_target = 29;
+  string furniture_rest_state = 30;
+  string furniture_rest_phase = 31;
+  string furniture_rest_stop_reason = 32;
+  bool furniture_rest_seated = 33;
+  bool furniture_rest_exit_confirmed = 34;
+  bool furniture_rest_home_reached = 35;
+  double furniture_rest_initial_endurance = 36;
+  double furniture_rest_peak_endurance = 37;
+  uint32 furniture_rest_seated_seconds = 38;
+  double furniture_rest_seated_endurance = 39;
+  bool furniture_rest_presentation_qualified = 40;
+  bool furniture_rest_client_exit_confirmed = 41;
 }
 
 message EncounterTiming {

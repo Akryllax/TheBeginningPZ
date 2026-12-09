@@ -65,6 +65,14 @@ message CombatObservation {
   Point escape_target = 10;
   bool escape_assessed = 11; // False means unknown; never interpret it as blocked.
 }
+message RoutineMilestone {
+  ActionKind kind = 1;
+  Point target = 2;
+  Locomotion locomotion = 3;
+  double wait_seconds = 4;
+  string target_id = 5;
+  double duration_seconds = 6;
+}
 message ExecutionContext {
   bool routine_enabled = 1;
   uint32 routine_phase = 2;
@@ -77,6 +85,7 @@ message ExecutionContext {
   uint64 completed_edges = 9;
   uint32 buffered_edges = 10;
   Locomotion requested_locomotion = 12; // Travel goal gait; unspecified retains legacy WALK.
+  repeated RoutineMilestone routine_steps = 13; // At most six server-owned outing milestones.
   bool collect_item = 11; // Routine activity requires confirmed inventory transfer, not WAIT.
 }
 enum Locomotion {
@@ -183,6 +192,30 @@ message PlanBatch {
   uint32 deferred = 3;
   double compute_ms = 4;
   string rules_hash = 5;
+  bool complete = 6; // Negotiated independent batches may produce several replies.
+}
+message FuturePlanSignature {
+  string resident_id = 1;
+  uint64 generation = 2;
+  uint64 facts_revision = 3;
+  uint64 plan_revision = 4;
+  Point expected_origin = 5;
+  uint64 geometry_revision = 6;
+}
+// Speculative input is a detached candidate plan with explicit source and promotion guards.
+message FuturePlanGuard {
+  FuturePlanSignature source = 1;
+  FuturePlanSignature predicted_terminal = 2;
+  string predecessor_action_id = 3;
+}
+message FuturePlanRequest {
+  FuturePlanGuard guard = 1;
+  ObservationBatch candidate = 2;
+}
+message FuturePlanResult {
+  FuturePlanGuard guard = 1;
+  Plan plan = 2;
+  string reason = 3;
 }
 message Handshake {
   string build = 1;
@@ -190,6 +223,9 @@ message Handshake {
   string registry_hash = 3;
   uint32 max_frame_bytes = 4;
   uint32 max_residents = 5;
+  repeated string capabilities = 6;
+  string pedestrian_map_id = 7;
+  uint32 max_speculative_jobs = 8;
 }
 message Receipt {
   string resident_id = 1;
@@ -205,6 +241,14 @@ message Status {
   string detail = 2;
   uint32 queue = 3;
   uint32 workers = 4;
+  uint64 map_hits = 5;
+  uint64 map_misses = 6;
+  uint64 map_loads = 7;
+  uint64 map_evictions = 8;
+  uint64 map_cache_bytes = 9;
+  uint64 map_loading_bytes = 10;
+  uint64 map_errors = 11;
+  uint32 active_workers = 12;
 }
 message Envelope {
   uint32 protocol_version = 1;
@@ -217,5 +261,77 @@ message Envelope {
     PlanBatch plans = 12;
     Receipt receipt = 13;
     Status status = 14;
+    NavigationRequest navigation = 15;
+    NavigationResult navigation_result = 16;
+    CancelRequest cancel = 17;
+    FuturePlanRequest future_plan_request = 18;
+    FuturePlanResult future_plan_result = 19;
   }
+}
+
+// Private, derived navigation artifacts. These never contain engine objects.
+message NavigationChunk {
+  int32 x = 1;
+  int32 y = 2;
+  int32 z = 3;
+  string file = 4;
+  string sha256 = 5;
+  uint32 bytes = 6;
+}
+message NavigationManifest {
+  uint32 schema = 1;
+  string identity = 2;
+  string layer = 3;
+  uint32 chunk_size = 4;
+  repeated NavigationChunk chunks = 5;
+  int32 min_x = 6;
+  int32 min_y = 7;
+  int32 max_x = 8;
+  int32 max_y = 9;
+}
+// Action codes: 0 blocked, 1 walk, 2 door; 3..5 unsupported window/fence/wall.
+message NavigationEdge {
+  Point from = 1;
+  Point to = 2;
+  uint32 action = 3;
+}
+// Live floor occupancy overrides original furniture; boundaries still require native validation.
+message NavigationTile {
+  Point position = 1;
+  bool walkable = 2;
+}
+message NavigationRequest {
+  string resident_id = 1;
+  uint64 generation = 2;
+  uint64 action_revision = 3;
+  uint64 overlay_revision = 4;
+  string map_id = 5;
+  Point start = 6;
+  Point goal = 7;
+  repeated NavigationEdge overlays = 8;
+  bool speculative = 9;
+  uint64 plan_revision = 10;
+  repeated NavigationTile tiles = 11;
+}
+message NavigationStep {
+  Point position = 1;
+  uint32 action = 2;
+}
+message NavigationResult {
+  string resident_id = 1;
+  uint64 generation = 2;
+  uint64 action_revision = 3;
+  uint64 overlay_revision = 4;
+  string map_id = 5;
+  string state = 6;
+  string reason = 7;
+  repeated NavigationStep steps = 8;
+  uint32 expansions = 9;
+  bool continuation = 10;
+  double solve_ms = 11;
+  double map_wait_ms = 12;
+  uint64 plan_revision = 13;
+}
+message CancelRequest {
+  uint64 request_id = 1;
 }

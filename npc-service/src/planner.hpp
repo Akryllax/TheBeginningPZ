@@ -102,5 +102,7 @@ class Planner {
 /** Serve framed protobuf requests on a private Unix socket with bounded workers. */
 int serve(const std::filesystem::path &socket, const std::string &world,
           const std::filesystem::path &rules, unsigned workers,
-          const std::filesystem::path &map_index = {});
+          const std::filesystem::path &map_index = {},
+          const std::filesystem::path &pedestrian_map = {}, size_t map_cache_mb = 64,
+          unsigned map_io_threads = 1, unsigned speculative_jobs = 1);
 } // namespace npc
